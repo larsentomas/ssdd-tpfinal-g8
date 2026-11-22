@@ -1,31 +1,24 @@
-import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import { Pool } from 'pg';
+import { Global, Injectable, Module, OnApplicationShutdown, OnModuleInit } from '@nestjs/common';
+import { database } from './database';
 
 @Injectable()
-export class DatabaseService implements OnModuleDestroy {
-  private readonly pool: Pool;
-
-  constructor(config: ConfigService) {
-    this.pool = new Pool({
-      host: config.get('POSTGRES_HOST', '127.0.0.1'),
-      port: Number(config.get('POSTGRES_PORT', '5432')),
-      database: config.get('POSTGRES_DB', 'app'),
-      user: config.get('POSTGRES_USER', 'app'),
-      password: config.getOrThrow<string>('POSTGRES_PASSWORD'),
-      connectionTimeoutMillis: 3000,
-      query_timeout: 3000,
-    });
-
-    const logger = new Logger(DatabaseService.name);
-    this.pool.on('error', (error) => logger.error(error.message, error.stack));
+export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
+  readonly source = database;
+  async onModuleInit() {
+    await this.source.initialize();
   }
-
-  async checkConnection(): Promise<void> {
-    await this.pool.query('SELECT 1');
+  async checkConnection() {
+    await this.source.query('SELECT 1');
   }
-
-  async onModuleDestroy(): Promise<void> {
-    await this.pool.end();
+  async onApplicationShutdown() {
+    if (this.source.isInitialized) await this.source.destroy();
+  }
+  async query(sql: string, params: any[] = []): Promise<any[]> {
+    const result = await this.source.query(sql, params);
+    // PostgreSQL UPDATE/DELETE return [rows, affected] through TypeORM's raw API.
+    return Array.isArray(result?.[0]) && typeof result[1] === 'number' ? result[0] : result;
   }
 }
+@Global()
+@Module({ providers: [DatabaseService], exports: [DatabaseService] })
+export class DatabaseModule {}

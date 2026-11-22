@@ -1,3 +1,11 @@
 {
-  "sourceRoot": "src"
+  "sourceRoot": "src",
+  "compilerOptions": {
+    "plugins": [
+      {
+        "name": "@nestjs/swagger",
+        "options": { "dtoFileNameSuffix": ["dtos.ts"], "classValidatorShim": true }
+      }
+    ]
+  }
 }
