@@ -1,0 +1,444 @@
+================================================================================
+GUIA COMPLETA: COMO FUNCIONA EL ESP32 DEL GRUPO 8 (UNIDAD DEL USUARIO)
+================================================================================
+
+Este documento explica, en lenguaje claro y paso a paso, qué es el proyecto de
+la carpeta `esp/`, para qué sirve dentro del sistema completo de seguimiento de
+mascotas y qué hace cada archivo que se creó. No hace falta conocer de antemano
+el protocolo ni los detalles internos para entenderlo.
+
+
+--------------------------------------------------------------------------------
+1. LA IDEA GENERAL: ¿QUE ES ESTA PIEZA DENTRO DEL SISTEMA?
+--------------------------------------------------------------------------------
+El sistema completo permite rastrear a una mascota (un perro o un gato) en un
+mapa y recibir avisos en la web cuando tiene batería baja o se desconecta.
+
+El hardware del producto está dividido en DOS dispositivos físicos separados:
+
+  1) EL COLLAR (lleva la mascota — Arduino Nano + GPS + Radio LoRa):
+     Obtiene su ubicación GPS y el porcentaje de batería, y los envía por radio
+     de largo alcance (LoRa en 433.175 MHz). LoRa consume muy poca energía y
+     funciona sin Internet ni Wi-Fi, pero los celulares comunes NO tienen antena
+     LoRa para escucharlo directamente.
+
+  2) LA UNIDAD DEL USUARIO (este proyecto en `esp/` — placa ESP32 Wemos D1 R32):
+     Es el "puente" o traductor que lleva el dueño consigo (o tiene en su casa).
+     Tiene DOS radios distintas:
+       - Antena LoRa (SX1278 Ra-01 a 433.175 MHz) para hablar con el Collar.
+       - Bluetooth Low Energy (BLE integrado en el ESP32) para hablar con la
+         aplicación móvil "Ovenbird Smart" en el celular.
+
+En resumen, el recorrido completo de punta a punta es:
+
+  [Collar en el gato/perro]
+        |
+        |  (1) Radio LoRa (o cable serie RadioSim en simulación)
+        v
+  [ESP32 - Unidad del Usuario]  <-- TODO LO QUE ESTA EN LA CARPETA `esp/`
+        |
+        |  (2) Bluetooth Low Energy (Perfil BLE v1)
+        v
+  [Celular con App Ovenbird Smart]
+        |
+        |  (3) Internet / HTTPS
+        v
+  [Nube Ovenbird IoT Cloud]
+        |
+        |  (4) Eventos en tiempo real (SSE)
+        v
+  [Backend NestJS - Grupo 8 (`back-nest/`)] --> [Frontend Web / Notificaciones]
+
+
+¿Por qué el ESP32 es tan importante en las pruebas entre grupos?
+Todos los grupos del curso (Grupos 1 al 8) armaron su propio Collar, su propia
+Unidad ESP32, su propio Backend y su propio Frontend. Para que el Collar de
+cualquier grupo funcione con nuestra Unidad ESP32 (y nuestra Unidad funcione
+con la app oficial de la cátedra), todos los grupos acordaron un "idioma"
+exacto llamado:
+  - Interfaz 1 (LoRa / RadioSim entre Collar y Unidad)
+  - Interfaz 1b (Bluetooth BLE v1 entre Unidad y App Ovenbird Smart)
+
+
+--------------------------------------------------------------------------------
+2. ¿QUE TRADUCE EL ESP32? (LO MAS IMPORTANTE DEL PROTOCOLO)
+--------------------------------------------------------------------------------
+El Collar habla un idioma pensado para paquetes de radio muy chiquitos y
+robustos (Interfaz 1), mientras que el celular espera otro formato distinto
+(Perfil BLE v1). El ESP32 recibe mensajes en un idioma, los valida, los traduce
+y los reenvía en el otro.
+
+Estas son las 5 traducciones clave que hace nuestro ESP32:
+
+  A) Orden de los bytes (Endianness):
+     - En LoRa los números de varios bytes viajan en formato "big-endian".
+     - En Bluetooth BLE viajan en formato "little-endian" (al revés).
+     El ESP32 convierte todos los números automáticamente al traducir.
+
+  B) Escala de coordenadas GPS:
+     - El Collar envía latitud y longitud multiplicadas por 1.000.000 (10^6).
+       Ejemplo: -34.603722 grados viaja como -34603722.
+     - La app móvil por BLE espera grados multiplicados por 10.000.000 (10^7).
+       El ESP32 multiplica por 10 (y si no hay señal GPS / fix == 0, envía 0, 0
+       para que el mapa no dibuje una posición falsa).
+
+  C) Estado del GPS (fix):
+     - En LoRa: 0 = sin señal, 1 = 2D, 2 = 3D.
+     - En BLE:  0 = sin señal, 2 = 2D, 3 = 3D.
+     El ESP32 mapea 0 -> 0, 1 -> 2 y 2 -> 3.
+
+  D) Códigos de comando invertidos (del celular al Collar):
+     Cuando el usuario toca un botón en la web/app, el celular manda un comando
+     por Bluetooth al ESP32, y el ESP32 lo reenvía por LoRa al Collar:
+       - BLE opcode 1 ("find_me", hacer sonar el collar N segundos, 0..60)
+         --> se traduce al comando LoRa 0x02 (`FIND_ME`).
+       - BLE opcode 2 ("set_interval", cambiar cada cuántos segundos reporta,
+         5..3600) --> se traduce al comando LoRa 0x01 (`SET_INTERVAL`).
+
+  E) Confirmaciones (ACK):
+     Cuando el Collar recibe una orden, responde por LoRa un código ACK
+     (`0x00 OK`, `0x01 UNSUPPORTED`, `0x02 INVALID_PARAM`, `0x03 FAILED`).
+     El ESP32 recuerda qué comando BLE originó esa orden y le responde al
+     celular el resultado equivalente (`0 ok`, `1 ocupado`, `2 no soportado`,
+     `3 sin respuesta`).
+
+
+--------------------------------------------------------------------------------
+3. ¿COMO FUNCIONA POR DENTRO PASO A PASO?
+--------------------------------------------------------------------------------
+
+3.1. Qué pasa cuando llega un dato desde el Collar (LoRa o RadioSim)
+--------------------------------------------------------------------
+Cada paquete que entra por la radio (o por puerto serie si se está simulando)
+pasa por un "filtro de aduana" estricto de 7 pasos. Si falla CUALQUIERA de los
+7 pasos, el paquete se descarta inmediatamente para proteger al sistema:
+
+  Paso 1: ¿Empieza con los bytes mágicos `0xAA 0x55`?
+  Paso 2: ¿La versión del protocolo es `0x01`?
+  Paso 3: ¿El largo declarado (`LEN`) coincide con los bytes recibidos y está
+          entre 12 y 64 bytes?
+  Paso 4: ¿La suma de verificación `CRC-16/CCITT-FALSE` es correcta?
+          (Detecta si el aire/ruido alteró algún bit del mensaje).
+  Paso 5: ¿El tipo de mensaje es conocido (`0x01` Telemetría, `0x02` Comando o
+          `0x03` Confirmación ACK)?
+  Paso 6: ¿El `DEV_ID` del paquete coincide con el collar vinculado a nuestra
+          Unidad? (Por defecto `0x0801`, es decir Grupo 8 Collar 1; se puede
+          cambiar por configuración o por consola sin reescribir código).
+  Paso 7: ¿La estructura interna es válida? (Largo mínimo según tipo, y si
+          trae extensiones opcionales llamadas TLV, ninguna se sale del paquete).
+
+Además, el ESP32 soporta extensiones opcionales (TLV):
+  - TLV `0x01`: Versión de firmware del collar (ej. "1.0.0"). Si el ESP32
+    todavía no sabe qué firmware tiene el collar, le envía automáticamente una
+    orden `REQUEST_TELEMETRY (0x03)` para pedírsela.
+  - TLV `0x20`: Calidad del GPS (cantidad de satélites y `hdop`, usado por la
+    variante del Grupo 2).
+  - TLVs propios de otros grupos (`0xN0..0xNF`): los salta sin romperse.
+
+Después de validar el paquete:
+  - Filtro de repetidos (`SEQ`): el ESP32 recuerda los últimos 4 números de
+    secuencia del collar para no reportar el mismo paquete dos veces. Si el
+    collar se reinició (trae el bit `REINICIO = 1`), limpia ese historial para
+    aceptar de nuevo desde `SEQ = 0`.
+  - Contador propio hacia BLE (`STATUS.seq`): la Unidad usa su propio contador
+    incremental hacia el celular, para que si el collar se reinicia y vuelve a
+    `0`, la nube de Ovenbird no crea que son paquetes viejos y los descarte.
+
+
+3.2. Radio real vs. Simulación (`IRadio`: `RadioLoRa` y `RadioSim`)
+-------------------------------------------------------------------
+Para que el código funcione igual en la placa real y en simuladores sin antena
+LoRa, el firmware separa la lógica del protocolo de la antena física detrás de
+una interfaz común llamada `IRadio`:
+
+  - `RadioLoRa`: usa el chip físico SX1278 Ra-01 por SPI con los parámetros
+    obligatorios iguales en los 8 grupos:
+      * Frecuencia: 433.175 MHz
+      * Ancho de banda: 125 kHz
+      * Spreading Factor: SF7
+      * Coding Rate: 4/5
+      * Sync Word: 0x12
+      * Potencia: 14 dBm
+      * Preámbulo: 8 símbolos
+      * CRC físico habilitado (`LoRa.enableCrc()`)
+    Además lee la potencia de señal (`RSSI`) y relación señal/ruido (`SNR`)
+    para enviárselos a Ovenbird.
+
+  - `RadioSim`: simula el enlace LoRa enviando y recibiendo los mismos bytes
+    crudos por puerto serie a `115200 bps 8N1`. Incluye un re-sincronizador
+    byte a byte: si entra basura por el cable y aparece un `AA 55` falso, al
+    fallar el largo o el CRC descarta solamente el primer byte (`0xAA`) y sigue
+    buscando desde el siguiente, evitando perder paquetes reales.
+
+
+3.3. Manejo inteligente de comandos según el collar (`ESCUCHA_CONTINUA`)
+------------------------------------------------------------------------
+No todos los collares escuchan igual: algunos están siempre despiertos y otros
+(como el del Grupo 1 en modo ahorro de energía) duermen casi todo el tiempo y
+solo prenden su receptor durante `500 ms` justo después de enviar su posición.
+
+Por eso el ESP32 tiene una cola de hasta 8 comandos (el estándar exige >= 4)
+que se adapta automáticamente leyendo el bit `ESCUCHA_CONTINUA` de la telemetría:
+
+  - Si `ESCUCHA_CONTINUA == 1` (collar siempre escuchando):
+    Envía el comando de inmediato y, si el collar no responde ACK, reintenta
+    hasta 3 veces cada 1 segundo usando exactamente el mismo `CMD_ID` (para que
+    el collar sepa que es un reintento y no ejecute dos veces la misma orden).
+
+  - Si `ESCUCHA_CONTINUA == 0` (collar en ahorro de energía):
+    Guarda los comandos en la cola sin transmitir al aire inútilmente. Apenas
+    llega una telemetría `0x01` del collar, el ESP32 despacha el comando en el
+    acto (< 100 ms, en realidad < 1 ms) para entrar dentro de la ventana de
+    escucha de `500 ms` del collar.
+
+
+3.4. Conexión Bluetooth con el celular (Perfil BLE v1)
+------------------------------------------------------
+El ESP32 se anuncia por Bluetooth con el nombre `"OB-XXXX"` (donde `XXXX` son
+los últimos 4 dígitos hexadecimales de su identificador único MAC, por ejemplo
+`"OB-E5F6"`) cada 100 a 250 ms, exponiendo el servicio `ob.lora.unit` con sus
+8 características GATT:
+  1. `PRODUCT_ID`    (lectura): texto fijo `"ob.lora.unit"`.
+  2. `DEVICE_UID`    (lectura): 6 bytes con la MAC del ESP32.
+  3. `PROTO_VERSION` (lectura): `1`.
+  4. `FW_VERSION`    (lectura): versión de firmware (ej. `"1.0.0"`).
+  5. `LOCATION`      (lectura + notificación, 16 bytes): latitud, longitud,
+                     hdop, fix, timestamp.
+  6. `STATUS`        (lectura + notificación, 8 bytes): batería %, RSSI, SNR,
+                     bandera `collar_online`, secuencia propia y antigüedad.
+  7. `COMMAND`       (escritura, 5 bytes): órdenes que manda la app móvil.
+  8. `COMMAND_ACK`   (notificación, 3 bytes): resultado de la orden hacia la app.
+
+Cuando el celular se conecta y se suscribe, el ESP32 le envía enseguida los
+últimos valores conocidos de `LOCATION` y `STATUS`. Si el celular se desconecta,
+el ESP32 vuelve a anunciarse por Bluetooth automáticamente y sigue escuchando al
+collar por LoRa sin interrupciones.
+
+
+--------------------------------------------------------------------------------
+4. ¿COMO SE CONECTA CON LA VARIANTE DEL GRUPO 8 ("NOTIFICACIONES")?
+--------------------------------------------------------------------------------
+La variante asignada al Grupo 8 en el TP es "Notificaciones configurables": el
+backend (`back-nest/`) avisa al dueño por feed web o Web Push cuando ocurre:
+  - Batería baja (`low_battery`)
+  - Pérdida de conexión (`offline`)
+  - Conexión recuperada (`back_online`)
+
+El firmware del ESP32 tiene 2 comportamientos críticos para que el backend del
+Grupo 8 funcione sin falsas alarmas ni bloqueos:
+
+  1) Batería desconocida (`0xFF` -> `255`):
+     Si el collar todavía no midió su batería y envía `0xFF`, el ESP32 mantiene
+     `battery_pct = 255` en BLE (nunca lo convierte en `0`). Si enviara `0`, el
+     backend del Grupo 8 creería que la batería llegó al 0% y dispararía una
+     alerta falsa de batería baja.
+
+  2) Detección activa de pérdida de conexión (`T_offline`):
+     Cuando el collar se apaga o se aleja demasiado, simplemente dejan de llegar
+     mensajes por LoRa. Si el ESP32 se quedara esperando un mensaje nuevo, nunca
+     avisaría que el collar se perdió.
+     Por eso, el ESP32 ejecuta un reloj interno cada ciclo que calcula:
+
+       T_offline = max(2 * intervalo_reporte + 30 segundos, 60 segundos)
+
+     (Si todavía no conoce el intervalo, usa 60 s en modo normal o 360 s si el
+     collar estaba en modo ahorro). Cuando pasa ese tiempo sin recibir tramas
+     válidas del collar, el ESP32 pone `collar_online = false` en `STATUS`,
+     sube `STATUS.seq` y envía activamente una notificación Bluetooth al celular,
+     que la sube a Ovenbird para que el backend del Grupo 8 dispare la alerta.
+
+
+--------------------------------------------------------------------------------
+5. ESTABILIDAD, SEGURIDAD Y BUENAS PRACTICAS IMPLEMENTADAS
+--------------------------------------------------------------------------------
+- Sin bloqueos (`delay()`): el programa principal nunca se frena esperando. Todo
+  (LED, buzzer, reintentos, timeout `T_offline`) funciona con marcas de tiempo
+  `millis()`.
+- Watchdog por hardware (`esp_task_wdt`): si algo llegara a colgar el
+  microcontrolador durante más de 10 segundos, el chip se reinicia solo y
+  recupera el servicio automáticamente.
+- Memoria fija (sin `malloc`/`new` en el loop): los buffers tienen tamaño fijo
+  para que el ESP32 pueda funcionar días enteros sin agotar ni fragmentar RAM.
+- Seguridad de hilos (FreeRTOS `portMUX_TYPE`): los comandos que llegan desde
+  la tarea de Bluetooth pasan por una cola protegida con sección crítica hacia
+  el bucle principal.
+- Sin secretos en código: no hay claves privadas ni contraseñas en `esp/`.
+
+
+--------------------------------------------------------------------------------
+6. QUE HAY EN CADA ARCHIVO DE LA CARPETA `esp/`
+--------------------------------------------------------------------------------
+  esp/
+  |-- README.md
+  |     Documentación técnica resumida, pinout, comandos de compilación y
+  |     justificación de requisitos no funcionales para la entrega.
+  |-- EXPLICACION_FUNCIONAMIENTO_ESP32.txt
+  |     Este archivo de explicación integral en lenguaje claro.
+  |-- platformio.ini
+  |     Configuración de compilación con 3 entornos:
+  |       - `wemos_d1_r32`: compila el ESP32 en modo simulación (`RadioSim`).
+  |       - `wemos_d1_r32_lora`: compila el ESP32 para hardware real SX1278.
+  |       - `native`: configuración para pruebas unitarias en PC (con MinGW/GCC).
+  |-- wokwi.toml y diagram.json
+  |     Definición del circuito para simular en Wokwi: placa ESP32, LED verde
+  |     de estado en GPIO 2 (con resistencia 220 ohm), buzzer en GPIO 25 y
+  |     monitor serie a 115200 bps.
+  |
+  |-- include/ (definiciones y configuración)
+  |   |-- config.example.h : plantilla pública de configuración (DEV_ID, pines).
+  |   |-- config.h         : configuración activa (Grupo 8 = DEV_ID 0x0801).
+  |   |-- ble_profile.h    : contrato oficial BLE v1 de la cátedra (UUIDs y
+  |   |                      estructuras empaquetadas).
+  |   |-- protocol_v1.h    : constantes y tipos de la Interfaz 1 (LoRa).
+  |   |-- radio_interface.h: interfaz abstracta `IRadio`.
+  |   |-- radio_lora.h     : cabecera del driver físico SX1278.
+  |   |-- radio_sim.h      : cabecera de `RadioSim` y `RadioSimByteStream`.
+  |   |-- ble_codec.h      : funciones de empaquetado BLE y traducción LoRa<->BLE.
+  |   |-- unit_state.h     : máquina de estados de la Unidad (dedup, cola,
+  |   |                      T_offline).
+  |   |-- ble_bridge.h     : cabecera del servidor GATT BLE del ESP32.
+  |
+  |-- src/ (código fuente)
+  |   |-- protocol_v1.cpp  : CRC-16, validador estricto 7 pasos, parser TLVs.
+  |   |-- radio_lora.cpp   : configuración exacta SX1278 (433.175 MHz, SF7, etc).
+  |   |-- radio_sim.cpp    : re-sincronizador de bytes sobre puerto serie.
+  |   |-- ble_codec.cpp    : codificación little-endian y conversiones de escala.
+  |   |-- unit_state.cpp   : lógica temporal, cola de comandos y `collar_online`.
+  |   |-- ble_bridge.cpp   : creación del servicio GATT BLE y callbacks.
+  |   |-- main.cpp         : punto de entrada (`setup` y `loop`), watchdog,
+  |                          indicadores LED/buzzer y consola de prueba Wokwi.
+  |
+  |-- test/ (pruebas automatizadas)
+      |-- test_main.cpp      : suite C++17 con los 8 vectores LoRa, 6 BLE,
+      |                        descartes en 7 pasos, resync y `UnitState`.
+      |-- verify_vectors.mjs : verificador automatizado en Node.js que valida
+                               los archivos, constantes y los 14 vectores
+                               oficiales en PC sin necesitar hardware.
+
+
+--------------------------------------------------------------------------------
+7. PINOUT HARDWARE REAL (WEMOS D1 R32 + MODULO LORA SX1278 Ra-01)
+--------------------------------------------------------------------------------
+  Módulo SX1278  --->  GPIO del ESP32 (Wemos D1 R32)
+  SCK            --->  GPIO 18
+  MISO           --->  GPIO 19
+  MOSI           --->  GPIO 23
+  NSS (CS)       --->  GPIO 5
+  RST            --->  GPIO 14
+  DIO0           --->  GPIO 26
+
+  Avisos locales:
+  LED verde (+ resistencia 220 ohm) ---> GPIO 2
+  Buzzer                            ---> GPIO 25
+
+  (Nota: si usás `RadioSim` por el segundo puerto serie hardware UART2 para
+  conectar dos placas o un simulador aparte sin ensuciar la consola USB,
+  activá `RADIO_SIM_USE_UART2 1` en `config.h` y usá GPIO 16 RX / GPIO 17 TX).
+
+
+--------------------------------------------------------------------------------
+8. COMO COMPILAR Y PROBARLO PASO A PASO
+--------------------------------------------------------------------------------
+
+A) Verificar los vectores oficiales desde la PC (con Node.js):
+   Desde la raíz del repositorio:
+     node esp/test/verify_vectors.mjs
+   Resultado esperado: "Resumen: 7 suites verificadas sin errores."
+
+B) Compilar el firmware con PlatformIO:
+   Desde la carpeta `esp/`:
+     pio run -e wemos_d1_r32        (para simular en Wokwi con RadioSim)
+     pio run -e wemos_d1_r32_lora   (para grabar en el ESP32 real con SX1278)
+
+   Para subir a la placa física conectada por USB:
+     pio run -e wemos_d1_r32_lora -t upload
+
+C) Probarlo en Wokwi (simulador sin placa física):
+   1. Abrí el repositorio en VS Code con la extensión de Wokwi instalada.
+   2. Ejecutá `pio run -e wemos_d1_r32` para generar el `.bin` (ya está compilado).
+   3. Abrí `esp/diagram.json` y dale Play a la simulación de Wokwi.
+   4. En el Monitor Serie podés escribir estos comandos para probar todo:
+
+      * Ver el estado actual de la Unidad:
+        STATUS
+
+      * Cambiar temporalmente el ID de collar al 0x0401 (para usar los vectores
+        de ejemplo oficiales de la especificación, o dejar 0801 para Grupo 8):
+        SET_DEV_ID 0401
+
+      * Simular que llegó una telemetría LoRa del collar (reinicio + GPS + 100%):
+        LORA_RX AA 55 01 01 1C 04 01 00 00 16 FD EF FD 36 FC 85 2A E8 64 00 00 01 03 01 00 00 32 6E
+
+        (O si dejaste el DEV_ID del Grupo 8 = 0x0801, podés inyectar este paquete
+         con SEQ 1, GPS 3D, batería 85%):
+        LORA_RX AA 55 01 01 17 08 01 00 01 06 FD EF FD 36 FC 85 2A E8 55 00 02 5C 3E
+
+      * Simular que la app Ovenbird Smart envía "find_me 10 segundos" por BLE:
+        BLE_CMD 07 00 01 0a 00
+        (Vas a ver que el ESP32 emite la trama LoRa `[LORA TX]` hacia el collar).
+
+      * Simular que el collar (0x0401) responde ACK OK al primer comando (CMD_ID 1):
+        LORA_RX AA 55 01 03 0C 04 01 01 02 00 0B 6C
+        (Vas a escuchar el pitido del buzzer y ver `[BLE NOTIFY CMD_ACK] 07 00 00`).
+
+      * Dejar pasar 60 segundos sin mandar nuevas tramas `LORA_RX`:
+        Vas a ver que al vencer `T_offline`, el ESP32 detecta la desconexión,
+        hace sonar la alerta, acelera el parpadeo del LED y emite por consola
+        `[BLE NOTIFY STATUS]` con `flags = 00` (`collar_online = false`).
+
+
+--------------------------------------------------------------------------------
+9. EL COLLAR (ARDUINO NANO v3) EN `collar/` Y SU SIMULADOR WOKWI
+--------------------------------------------------------------------------------
+Además de la Unidad del Usuario (ESP32 en `esp/`), al mismo nivel en la carpeta
+`collar/` está implementado el otro dispositivo del producto: el **Collar** que
+lleva la mascota, armado sobre un **Arduino Nano v3 (ATmega328P)**.
+
+9.1. ¿Qué hace el Collar por dentro?
+------------------------------------
+- GPS con TinyGPS++: lee sentencias NMEA estándar (`$GPGGA` y `$GPRMC`) de una
+  ruta circular pregrabada en memoria Flash (`PROGMEM`, para no gastar los
+  2 KB de RAM del Nano) o de un módulo físico u-blox NEO-6M por puerto serie.
+  Nunca manda texto NMEA por LoRa: solo latitud/longitud escalada (`× 10^6`).
+- Batería (pin `A0`): lee un potenciómetro deslizable en Wokwi (o divisor
+  resistivo en hardware) y lo convierte a `0..100%`.
+- Primeras 3 tramas tras reinicio: envía el bit `REINICIO = 1` y el TLV `0x01`
+  con la versión de firmware (`1.0.0`).
+- Comandos e Idempotencia:
+  * `0x01 SET_INTERVAL` (`5..3600 s`): cambia el período de reporte. Si es
+    `>= 100 s`, activa `MODO_AHORRO = 1` y `ESCUCHA_CONTINUA = 0` (solo abre
+    una ventana de escucha de `500 ms` inmediatamente después de transmitir,
+    extensible `+500 ms` si recibe un comando dentro de ella).
+  * `0x02 FIND_ME` (`0..60 s`): enciende LED (`D4`) y buzzer (`D5` con `tone`),
+    responde `ACK OK` al iniciar y se apaga solo al vencer los `N` segundos.
+  * `0x03 REQUEST_TELEMETRY`: responde `ACK OK` y manda telemetría inmediata
+    incluyendo el TLV `0x01 FW_VERSION`.
+  * Si recibe el mismo `CMD_ID` repetido, no vuelve a ejecutar la orden y
+    reenvía el `ACK` guardado.
+
+9.2. Pinout del Collar (Arduino Nano v3)
+----------------------------------------
+  LoRa SX1278 SPI  ---> SCK=D13, MISO=D12, MOSI=D11, NSS=D10, RST=D9, DIO0=D2
+  GPS NEO-6M       ---> RX=D7, TX=D8 (9600 bps, cuando USE_SIM_GPS=0)
+  LED FIND_ME/TX   ---> D4 (con resistencia 220 ohm)
+  Buzzer FIND_ME   ---> D5
+  Sensor Batería   ---> A0 (potenciómetro deslizable en Wokwi)
+
+9.3. Cómo compilar y probar el Collar en Wokwi
+----------------------------------------------
+  Compilar desde `collar/`:
+    pio run -e nanoatmega328        (simulación / Wokwi)
+    pio run -e nanoatmega328_lora   (placa física con SX1278)
+
+  En Wokwi (abriendo `collar/diagram.json`):
+  - Mové el potenciómetro deslizable conectado a `A0` de izquierda a derecha
+    para variar la batería en vivo (ej. bajarla a <= 20% para probar alertas).
+  - En el Monitor Serie (`115200 bps`) podés escribir:
+      STATUS
+      TX_NOW
+      SET_BAT 15
+      SET_FIX 0
+      CMD_RX AA 55 01 02 0D 08 01 01 02 01 0A BB 41   (FIND_ME 10 s para 0801)
+      CMD_RX AA 55 01 02 0E 08 01 02 01 02 00 96 BF 2F (SET_INTERVAL 150 s)
+
+================================================================================

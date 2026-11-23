@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "author": "Grupo 8 - SSDD",
+  "editor": "wokwi",
+  "parts": [
+    {
+      "type": "board-esp32-devkit-c-v4",
+      "id": "esp",
+      "top": 0,
+      "left": 0,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led_status",
+      "top": -40,
+      "left": 180,
+      "attrs": { "color": "green", "label": "Collar Online" }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r_led",
+      "top": 40,
+      "left": 180,
+      "attrs": { "value": "220" }
+    },
+    {
+      "type": "wokwi-buzzer",
+      "id": "buzzer",
+      "top": 120,
+      "left": 180,
+      "attrs": { "volume": "0.5" }
+    }
+  ],
+  "connections": [
+    [ "esp:TX", "$serialMonitor:RX", "", [] ],
+    [ "esp:RX", "$serialMonitor:TX", "", [] ],
+    [ "esp:2", "r_led:1", "green", [ "h20" ] ],
+    [ "r_led:2", "led_status:A", "green", [ "v-10" ] ],
+    [ "led_status:C", "esp:GND.1", "black", [ "h-20" ] ],
+    [ "esp:25", "buzzer:1", "orange", [ "h20" ] ],
+    [ "buzzer:2", "esp:GND.2", "black", [ "h-20" ] ]
+  ],
+  "serialMonitor": {
+    "display": "always",
+    "newline": "lf"
+  }
+}

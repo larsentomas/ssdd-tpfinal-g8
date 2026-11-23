@@ -1,0 +1,286 @@
+================================================================================
+GUIA COMPLETA: COMO FUNCIONA EL COLLAR (ARDUINO NANO v3) DEL GRUPO 8
+================================================================================
+
+Este documento explica, en lenguaje claro y desde cero, qué es el proyecto de la
+carpeta `collar/`, qué hace dentro del sistema completo de seguimiento de
+mascotas, cómo funciona internamente y cómo probarlo en Wokwi o en placa real.
+
+
+--------------------------------------------------------------------------------
+1. LA IDEA GENERAL: ¿QUE ES EL COLLAR DENTRO DEL SISTEMA?
+--------------------------------------------------------------------------------
+El sistema completo tiene dos dispositivos físicos que se comunican por radio:
+
+  1) EL COLLAR (este proyecto en `collar/` — placa Arduino Nano v3):
+     Es el dispositivo que lleva puesto la mascota. No tiene Wi-Fi ni Bluetooth
+     hacia el celular: su trabajo es medir su ubicación GPS y su batería,
+     enviar esos datos por radio LoRa (433.175 MHz) y obedecer órdenes simples
+     (hacer sonar un pitido para encontrar a la mascota o cambiar cada cuántos
+     segundos reporta).
+
+  2) LA UNIDAD DEL USUARIO (proyecto en `esp/` — placa ESP32 Wemos D1 R32):
+     Recibe los mensajes LoRa del Collar, los valida, los traduce a Bluetooth
+     BLE y los pasa a la app móvil "Ovenbird Smart", que los sube a la nube
+     Ovenbird IoT Cloud y al Backend del Grupo 8 (`back-nest/`).
+
+Recorrido del dato:
+
+  [Collar Arduino Nano (`collar/`)]
+        |
+        |  Radio LoRa 433.175 MHz (o cable serie RadioSim a 115200 bps)
+        |  Tramas binarias de 12 a 64 bytes con CRC-16 (Interfaz 1)
+        v
+  [Unidad ESP32 (`esp/`)] ---> [App Ovenbird Smart] ---> [Nube] ---> [Backend G8]
+
+
+¿Por qué nuestro Collar puede funcionar con la Unidad de otros grupos?
+Porque todos los grupos del TP (Grupos 1 al 8) usan exactamente el mismo
+protocolo de radio (Interfaz 1): mismos parámetros físicos de LoRa, mismo
+encabezado `0xAA 0x55`, mismo `CRC-16/CCITT-FALSE` y los mismos 3 comandos
+obligatorios (`SET_INTERVAL`, `FIND_ME` y `REQUEST_TELEMETRY`). Solo cambia
+el número identificador `DEV_ID` en la configuración (`0x0801` para Grupo 8).
+
+
+--------------------------------------------------------------------------------
+2. ¿QUE HACE EL COLLAR POR DENTRO? (FUNCIONAMIENTO PASO A PASO)
+--------------------------------------------------------------------------------
+
+2.1. Cómo obtiene la ubicación GPS (`gps_nmea.*`)
+-------------------------------------------------
+Un módulo GPS real (como el u-blox NEO-6M) entrega texto por puerto serie en un
+formato estándar llamado NMEA (líneas que empiezan con `$GPGGA,...` y
+`$GPRMC,...` y terminan con un checksum `*XX`).
+
+La consigna exige que el Collar procese sentencias NMEA reales usando la misma
+librería que usaría con el módulo físico:
+  - Nosotros usamos la librería estándar **`TinyGPS++` (`TinyGPSPlus`)**.
+  - En modo simulación (`USE_SIM_GPS = 1`), el Collar tiene grabada una ruta
+    circular de 6 puntos por Buenos Aires (12 sentencias `$GPGGA` y `$GPRMC`
+    con checksums válidos) guardada en **memoria Flash (`PROGMEM`)** para no
+    gastar la memoria RAM del Arduino Nano (que solo tiene 2 KB).
+  - Cada vez que toca enviar un reporte, el Collar lee la siguiente sentencia
+    NMEA de `PROGMEM` y se la pasa carácter por carácter a `TinyGPS++`, igual
+    que si viniera del cable de un NEO-6M real (`USE_SIM_GPS = 0`).
+  - NUNCA manda texto NMEA por LoRa: convierte la posición a enteros binarios
+    (`latitud * 1.000.000` y `longitud * 1.000.000`) y también extrae cantidad
+    de satélites y precisión (`hdop`) para el TLV `0x20 GPS_QUALITY`.
+  - Si no hay señal GPS (`fix == 0`), envía latitud `0` y longitud `0`.
+
+
+2.2. Cómo mide la batería (`analogRead(A0)`)
+--------------------------------------------
+El Arduino Nano lee la tensión analógica del pin `A0` (`0` a `1023`) y la
+convierte a porcentaje (`0%` a `100%`):
+  - En el simulador Wokwi hay un **potenciómetro deslizable** conectado a `A0`:
+    al moverlo con el mouse hacia abajo/arriba, cambia en vivo el porcentaje de
+    batería que transmite el Collar (ideal para probar la notificación de
+    batería baja `<= 20%` del Grupo 8).
+  - Por consola serie también podés fijar un valor manual (`SET_BAT 15` o
+    `SET_BAT 255` para batería desconocida, y `SET_BAT ADC` para volver al
+    potenciómetro).
+
+
+2.3. Qué transmite el Collar: Telemetría (`TYPE 0x01`)
+------------------------------------------------------
+Cada cierto intervalo (15 segundos al arrancar), el Collar arma y transmite una
+trama binaria `TYPE 0x01` en big-endian con:
+  - `SYNC`: `0xAA 0x55` (marca el inicio del paquete).
+  - `VER`: `0x01`.
+  - `TYPE`: `0x01` (Telemetría).
+  - `LEN`: largo total en bytes (`23` base + extensiones TLV).
+  - `DEV_ID`: `0x0801` por defecto (Grupo 8, Collar 1).
+  - `SEQ`: número de secuencia que sube de 1 en 1 (`0..65535`) en cada envío.
+  - `FLAGS`:
+      * bits 0..1 (`FIX`): `0 = sin fix`, `1 = 2D`, `2 = 3D`.
+      * bit 2 (`ESCUCHA_CONTINUA`): `1` si escucha todo el tiempo; `0` si solo
+        escucha `500 ms` tras transmitir.
+      * bit 3 (`MODO_AHORRO`): `1` cuando el intervalo es `>= 100` segundos.
+      * bit 4 (`REINICIO`): vale `1` en las **primeras 3 tramas tras encender o
+        reiniciar** (`SEQ = 0, 1, 2`), avisando a la Unidad que limpie su
+        historial de secuencias repetidas.
+  - `LAT` / `LON`: coordenadas escaladas por `10^6` (`0` si `FIX == 0`).
+  - `BAT`: porcentaje de batería `0..100` (`255` / `0xFF` si es desconocida).
+  - `FIX_AGE`: segundos desde la última lectura GPS válida (`0xFFFF` si nunca).
+  - **TLVs opcionales**:
+      * TLV `0x01 FW_VERSION` (`1.0.0`): se incluye obligatoriamente cuando
+        `REINICIO == 1` y cada vez que la Unidad pide `REQUEST_TELEMETRY`.
+      * TLV `0x20 GPS_QUALITY`: satélites y `hdop * 100`.
+  - `CRC-16/CCITT-FALSE`: 2 bytes finales para detectar errores de transmisión.
+
+
+2.4. Qué órdenes recibe y cómo responde (`TYPE 0x02` y `ACK TYPE 0x03`)
+-----------------------------------------------------------------------
+Cuando llega una trama por radio o por serie, el Collar ejecuta el mismo filtro
+estricto de **7 pasos** (`SYNC == AA 55`, `VER == 0x01`, `12 <= LEN <= 64`,
+`CRC-16` válido, `TYPE == 0x02`, `DEV_ID` propio y `LEN == 12 + PLEN`). Si algo
+falla, descarta la trama sin hacer nada.
+
+Además aplica **idempotencia por `CMD_ID`**:
+  El Collar memoriza el último `(CMD_ID, CMD_CODE, RESULT)` que procesó. Si la
+  Unidad reenvía un comando con el **mismo `CMD_ID`** (por ejemplo porque se
+  perdió el primer ACK en el aire), el Collar NO vuelve a ejecutar el comando
+  sino que simplemente reenvía la misma confirmación `ACK`.
+
+Los 3 comandos obligatorios que soporta el Collar son:
+
+  1) `0x01 SET_INTERVAL` (`PLEN = 2`, parámetro `u16` en segundos `5..3600`):
+     - Si el valor está fuera de `5..3600` (o el largo es distinto de 2),
+       responde `ACK INVALID_PARAM (0x02)`.
+     - Si es válido, cambia cada cuánto envía telemetría y responde `ACK OK (0x00)`.
+     - Regla de ahorro de energía:
+         * Si `intervalo >= 100 s`: activa `MODO_AHORRO = 1` y `ESCUCHA_CONTINUA = 0`.
+         * Si `intervalo < 100 s`: desactiva ahorro (`MODO_AHORRO = 0`, `ESCUCHA_CONTINUA = 1`).
+
+  2) `0x02 FIND_ME` (`PLEN = 1`, parámetro `u8` en segundos `0..60`):
+     - Si el valor es `> 60` (o largo distinto de 1), responde `ACK INVALID_PARAM (0x02)`.
+     - Si es `0`: apaga de inmediato el LED (`D4`) y el buzzer (`D5`), y responde
+       `ACK OK (0x00)`.
+     - Si está entre `1` y `60`: enciende el LED parpadeando y hace sonar el
+       buzzer (`tone` a `2200 Hz`), responde **`ACK OK (0x00)` apenas arranca**,
+       y los **apaga automáticamente al vencer los `N` segundos** mediante un
+       temporizador no bloqueante con `millis()`.
+
+  3) `0x03 REQUEST_TELEMETRY` (`PLEN = 0`):
+     - Responde `ACK OK (0x00)` e inmediatamente transmite una trama de
+       telemetría `0x01` incluyendo el TLV `0x01 FW_VERSION` (`1.0.0`).
+
+  * Cualquier otro código de comando desconocido responde `ACK UNSUPPORTED (0x01)`.
+
+
+2.5. Ventana de escucha de 500 ms en modo ahorro (`ESCUCHA_CONTINUA = 0`)
+-------------------------------------------------------------------------
+Cuando el Collar entra en modo ahorro (`intervalo >= 100 s`), apaga su receptor
+entre reportes para ahorrar batería y **solo abre una ventana de recepción de
+`500 ms` inmediatamente después de transmitir una telemetría**.
+  - Si llega un comando válido dentro de esos `500 ms`, lo ejecuta, responde su
+    `ACK` y **extiende la ventana otros `500 ms`** por si la Unidad tenía más
+    comandos encolados.
+  - Si llega un comando fuera de esa ventana mientras está dormido, lo ignora.
+
+
+--------------------------------------------------------------------------------
+3. DISEÑO PARA ARDUINO NANO (MEMORIA ACOTADA Y ROBUSTEZ)
+--------------------------------------------------------------------------------
+El microcontrolador ATmega328P del Arduino Nano es mucho más pequeño que un ESP32:
+tiene solo **2.048 bytes (2 KB) de RAM** y **30.720 bytes de Flash**. Por eso el
+firmware en `collar/` está optimizado especialmente:
+  - Ruta NMEA en `PROGMEM` y textos de consola con `F("...")`: ocupan 0 bytes
+    de RAM. Resultado compilado real: **1.107 bytes de RAM (54.1%)** y
+    **20.796 bytes de Flash (67.7%)**, dejando casi 1 KB de RAM libre para el stack.
+  - Coordenadas sin pérdida de precisión AVR: en Arduino Nano `double` equivale
+    a `float` de 32 bits (que pierde precisión decimal en coordenadas GPS). Por
+    eso `gps_nmea.cpp` lee `rawLat()` y `rawLng()` directamente en grados y
+    milmillonésimas de `TinyGPS++` usando aritmética entera exacta (`10^-6`).
+  - Sin `delay()` en `loop()`: el pitido de `FIND_ME`, el parpadeo del LED, el
+    cierre de la ventana de `500 ms` y los reportes periódicos funcionan con
+    `millis()` tolerante a desbordamiento.
+  - Watchdog AVR (`wdt_enable(WDTO_8S)`): si algo bloqueara el micro más de 8 s,
+    se reinicia automáticamente y envía sus 3 tramas con `REINICIO = 1`.
+
+
+--------------------------------------------------------------------------------
+4. QUE HAY EN CADA ARCHIVO DE LA CARPETA `collar/`
+--------------------------------------------------------------------------------
+  collar/
+  |-- README.md
+  |     Resumen técnico, pinout y comandos de compilación/simulación.
+  |-- EXPLICACION_FUNCIONAMIENTO_COLLAR.txt
+  |     Este archivo explicativo paso a paso.
+  |-- platformio.ini
+  |     Dos entornos de compilación:
+  |       - `nanoatmega328`: modo simulación (`RadioSim` + ruta NMEA `PROGMEM`).
+  |       - `nanoatmega328_lora`: placa real con módulo SX1278 Ra-01.
+  |-- wokwi.toml y diagram.json
+  |     Circuito Wokwi: Arduino Nano + Potenciómetro deslizable en `A0` (batería)
+  |     + LED amarillo en `D4` (con resistencia 220 ohm) + Buzzer en `D5`.
+  |
+  |-- include/
+  |   |-- collar_config.example.h : plantilla pública (`DEV_ID=0x0801`, pines).
+  |   |-- collar_config.h         : configuración activa del Collar.
+  |   |-- protocol_v1.h           : protocolo binario Interfaz 1 (CRC-16, TLVs).
+  |   |-- radio_interface.h       : interfaz abstracta `IRadio`.
+  |   |-- radio_lora.h            : cabecera driver SX1278.
+  |   |-- radio_sim.h             : cabecera `RadioSim` (115200 8N1 + resync).
+  |   |-- gps_nmea.h              : fuente GPS NMEA con `TinyGPS++`.
+  |   |-- collar_state.h          : máquina de estados del Collar.
+  |
+  |-- src/
+      |-- protocol_v1.cpp         : codec big-endian y validador en 7 pasos.
+      |-- radio_lora.cpp          : configuración SX1278 (433.175 MHz, SF7, etc).
+      |-- radio_sim.cpp           : re-sincronizador serie byte a byte.
+      |-- gps_nmea.cpp            : tabla NMEA en `PROGMEM` + `TinyGPS++` / NEO-6M.
+      |-- collar_state.cpp        : comandos 0x01..0x03, idempotencia y 500 ms RX.
+      |-- main.cpp                : `setup()`, `loop()`, lectura `A0`, LED/buzzer
+                                    y consola de prueba Wokwi.
+
+
+--------------------------------------------------------------------------------
+5. PINOUT HARDWARE REAL (ARDUINO NANO v3 + SX1278 Ra-01 + NEO-6M)
+--------------------------------------------------------------------------------
+  Módulo SX1278 LoRa   ---> Pin Arduino Nano
+  SCK                  ---> D13
+  MISO                 ---> D12
+  MOSI                 ---> D11
+  NSS (CS)             ---> D10
+  RST                  ---> D9
+  DIO0                 ---> D2
+
+  GPS u-blox NEO-6M (solo si `USE_SIM_GPS = 0` en `collar_config.h`):
+  TX del GPS           ---> D7 (RX del Nano)
+  RX del GPS           ---> D8 (TX del Nano)  (9600 bps)
+
+  Actuadores y batería:
+  LED (+ res. 220 ohm) ---> D4
+  Buzzer               ---> D5
+  Potenciómetro / ADC  ---> A0
+
+
+--------------------------------------------------------------------------------
+6. COMO COMPILAR Y PROBAR EL COLLAR PASO A PASO EN WOKWI
+--------------------------------------------------------------------------------
+
+A) Compilar con PlatformIO:
+   Desde `collar/`:
+     pio run -e nanoatmega328        (genera .pio/build/nanoatmega328/firmware.hex)
+     pio run -e nanoatmega328_lora   (compila para Arduino Nano real con SX1278)
+
+   Para subir a un Arduino Nano real por USB:
+     pio run -e nanoatmega328_lora -t upload
+
+B) Probarlo en Wokwi (simulador sin placa física):
+   1. Abrí `collar/diagram.json` en VS Code con la extensión Wokwi Simulator.
+   2. Dale Play: al arrancar vas a ver en el Monitor Serie la primera telemetría
+      (`SEQ = 0`, `REINICIO = 1`, `FW_VERSION = 1.0.0`) y cada 15 segundos avanza
+      por los puntos GPS de la ruta.
+   3. Mové el **potenciómetro deslizable** (`A0`) hacia abajo (por debajo del 20%)
+      y escribí `TX_NOW`: vas a ver cómo cambia el byte de batería en la trama TX.
+   4. Probá inyectarle comandos de la Unidad por el Monitor Serie (`DEV_ID 0x0801`):
+
+      * Ver estado actual:
+        STATUS
+
+      * Encender buzzer y LED por 10 segundos (`FIND_ME 10 s`, `CMD_ID 1`):
+        CMD_RX AA 55 01 02 0D 08 01 01 02 01 0A BB 41
+        --> Vas a ver `[COLLAR TX ACK] ... 80 47`, se enciende el LED y suena el
+            buzzer en Wokwi; a los 10 segundos exactos se apagan solos.
+
+      * Apagar `FIND_ME` antes de tiempo (`FIND_ME 0 s`, `CMD_ID 4`):
+        CMD_RX AA 55 01 02 0D 08 01 04 02 01 00 A6 4E
+
+      * Pedir telemetría inmediata con versión de firmware (`REQUEST_TELEMETRY`, `CMD_ID 3`):
+        CMD_RX AA 55 01 02 0C 08 01 03 03 00 65 77
+        --> Vas a ver salir 2 tramas: el `ACK OK` y una telemetría inmediata.
+
+      * Pasar a modo ahorro con intervalo de 150 segundos (`SET_INTERVAL 150 s`, `CMD_ID 2`):
+        CMD_RX AA 55 01 02 0E 08 01 02 01 02 00 96 BF 2F
+        --> Escribí `STATUS`: vas a ver `MODO_AHORRO=1 | ESCUCHA_CONTINUA=0`.
+        --> Si intentás mandar un comando ahora fuera de los 500 ms post-TX, el
+            Collar está dormido y lo ignora, tal como exige la Interfaz 1.
+
+      * Simular pérdida de GPS (`fix = 0`) y luego recuperación:
+        SET_FIX 0
+        TX_NOW
+        SET_FIX 3
+
+================================================================================

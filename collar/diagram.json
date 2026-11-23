@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "author": "Grupo 8 - SSDD",
+  "editor": "wokwi",
+  "parts": [
+    {
+      "type": "wokwi-arduino-nano",
+      "id": "nano",
+      "top": 0,
+      "left": 0,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-slide-potentiometer",
+      "id": "pot_bat",
+      "top": 140,
+      "left": -40,
+      "attrs": { "travelLength": "40" }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led_findme",
+      "top": -80,
+      "left": 180,
+      "attrs": { "color": "yellow", "label": "FIND_ME / TX" }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r_led",
+      "top": -10,
+      "left": 180,
+      "attrs": { "value": "220" }
+    },
+    {
+      "type": "wokwi-buzzer",
+      "id": "buzzer_findme",
+      "top": 60,
+      "left": 210,
+      "attrs": { "volume": "0.5" }
+    }
+  ],
+  "connections": [
+    [ "pot_bat:GND", "nano:GND.1", "black", [ "v0" ] ],
+    [ "pot_bat:VCC", "nano:5V", "red", [ "v0" ] ],
+    [ "pot_bat:SIG", "nano:A0", "blue", [ "v0" ] ],
+    [ "nano:4", "r_led:1", "orange", [ "v-10" ] ],
+    [ "r_led:2", "led_findme:A", "orange", [ "v0" ] ],
+    [ "led_findme:C", "nano:GND.2", "black", [ "v0" ] ],
+    [ "nano:5", "buzzer_findme:1", "purple", [ "h20" ] ],
+    [ "buzzer_findme:2", "nano:GND.2", "black", [ "v0" ] ]
+  ],
+  "serialMonitor": {
+    "display": "always",
+    "newline": "lf"
+  }
+}
