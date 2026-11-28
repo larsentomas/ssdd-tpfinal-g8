@@ -4,6 +4,8 @@ import { useRouter } from "next/navigation";
 import { authApi, capabilitiesApi } from "@/lib/api/endpoints";
 import { setUnauthorizedHandler } from "@/lib/api/client";
 import { tokenStore } from "@/lib/api/token-store";
+import { releasePushOnLogout } from "@/lib/push";
+import { VARIANT_NOTIFICATIONS } from "@/lib/config";
 import type { AuthToken, User } from "@/types/models";
 
 type Status = "loading" | "authenticated" | "anonymous";
@@ -12,7 +14,7 @@ interface AuthCtx {
   hasCapability: (id: string) => boolean;
   login: (email: string, password: string) => Promise<void>;
   register: (b: { email: string; password: string; name: string; phone?: string }) => Promise<void>;
-  logout: () => void;
+  logout: () => Promise<void>;
 }
 const Ctx = createContext<AuthCtx | null>(null);
 
@@ -32,9 +34,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(me); setVariants(vs); setStatus("authenticated");
   }, []);
 
-  const logout = useCallback(() => {
+  const logout = useCallback(async () => {
+    // Antes de borrar el token: el DELETE /push/subscriptions/:id necesita el Bearer.
+    if (variants.includes(VARIANT_NOTIFICATIONS)) await releasePushOnLogout();
     tokenStore.clear(); setUser(null); setVariants([]); setStatus("anonymous"); router.replace("/login");
-  }, [router]);
+  }, [router, variants]);
 
   useEffect(() => {
     setUnauthorizedHandler(() => { setUser(null); setVariants([]); setStatus("anonymous"); router.replace("/login"); });

@@ -57,3 +57,13 @@ export async function disablePush(): Promise<void> {
   }
   localStorage.removeItem(STORE);
 }
+
+/**
+ * Cierre de sesion: borra la suscripcion del backend y la del navegador, para que este
+ * navegador deje de recibir avisos de la cuenta y otra cuenta pueda suscribirse
+ * (si no, el backend responde 409 SUBSCRIPTION_IN_USE). Best-effort: nunca bloquea el logout.
+ */
+export async function releasePushOnLogout(): Promise<void> {
+  if (!pushSupport().ok) return;
+  try { await disablePush(); } catch { /* sin conexion o token vencido: el logout sigue igual */ }
+}

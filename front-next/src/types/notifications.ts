@@ -15,7 +15,7 @@ export interface NotificationRule {
 export type NotificationRulePatch = Partial<Pick<NotificationRule, "enabled" | "push" | "threshold" | "delaySeconds" | "cooldownSeconds">>;
 
 export interface AppNotification {
-  id: string; petId: string; petName: string; deviceId: string | null; type: RuleType;
+  id: string; petId: string | null; petName: string; deviceId: string | null; type: RuleType;
   message: string; context: Record<string, unknown> | null; createdAt: string; readAt: string | null;
 }
 export interface NotificationFeedQuery { page?: number; limit?: number; petId?: string; type?: RuleType; unread?: boolean }

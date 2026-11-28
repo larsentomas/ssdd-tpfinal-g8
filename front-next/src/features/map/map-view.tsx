@@ -62,9 +62,13 @@ function LiveMap({ pets }: { pets: Pet[] }) {
   );
 }
 
+const MAX_EMBED_DEVICES = 50;
+
 export function MapView() {
   const pets = useAsync(() => petsApi.list({ page: 1, limit: 100 }), []);
-  const linked = (pets.data?.data ?? []).filter((p) => p.deviceId);
+  const allLinked = (pets.data?.data ?? []).filter((p) => p.deviceId);
+  // POST /embed-token acepta como maximo 50 dispositivos (contrato comun).
+  const linked = allLinked.slice(0, MAX_EMBED_DEVICES);
   return (
     <div className="stack">
       <div className="page-head"><h1>Mapa en vivo</h1></div>
@@ -74,6 +78,7 @@ export function MapView() {
         <EmptyState title="Ninguna mascota tiene collar" hint="Vinculá un collar a una mascota para verla en el mapa."
           action={<Link className="btn" href="/pets">Ir a mascotas</Link>} />
       )}
+      {allLinked.length > MAX_EMBED_DEVICES && <div className="banner info" role="status">El mapa muestra las primeras {MAX_EMBED_DEVICES} mascotas con collar.</div>}
       {!OVENBIRD_URL && <div className="banner error" role="alert">Falta NEXT_PUBLIC_OVENBIRD_URL en .env.local: el mapa en vivo no puede conectarse a Ovenbird.</div>}
       {OVENBIRD_URL && linked.length > 0 && <LiveMap pets={linked} />}
     </div>

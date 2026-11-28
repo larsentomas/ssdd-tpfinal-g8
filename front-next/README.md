@@ -34,6 +34,10 @@ copy .env.example .env.local   # completar las variables
 npm run dev                    # http://localhost:3000
 ```
 
+El repositorio incluye un `.npmrc` con `legacy-peer-deps=true`: `@ovenbird/react@1.0.0` declara como peer
+`react ^18`, pero Next 15 requiere React 19. Sin ese archivo, `npm install` y `npm ci` fallan con `ERESOLVE`.
+No hace falta pasar flags a mano.
+
 Build de producción: `npm run build` y `npm start`. Verificación de tipos: `npm run typecheck`.
 
 ## Variables de entorno

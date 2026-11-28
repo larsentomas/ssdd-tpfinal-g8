@@ -74,7 +74,7 @@ export function FeedView() {
                 <tr key={n.id} className={n.readAt ? "" : "unread"}>
                   <td data-label="Aviso"><span className={`badge ${RULE_BADGE[n.type] ?? "neutral"}`}>{RULE_LABEL[n.type] ?? n.type}</span>{" "}
                     {!n.readAt && <span className="badge neutral">Nueva</span>}<br /><span>{n.message}</span></td>
-                  <td data-label="Mascota"><Link href={`/pets/${n.petId}`}>{n.petName}</Link></td>
+                  <td data-label="Mascota">{n.petId ? <Link href={`/pets/${n.petId}`}>{n.petName}</Link> : <span className="muted">{n.petName} (eliminada)</span>}</td>
                   <td data-label="Cuándo" className="num">{formatDateTime(n.createdAt)}</td>
                   <td className="actions">{!n.readAt && <button className="btn ghost small" onClick={() => markRead(n.id)}>Marcar leída</button>}</td>
                 </tr>
