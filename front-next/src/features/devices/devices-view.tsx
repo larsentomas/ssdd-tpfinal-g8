@@ -30,7 +30,7 @@ function Pairing({ onDone }: { onDone: () => void }) {
       <h2>Emparejar un collar nuevo</h2>
       {error && <ErrorState error={error} onRetry={create} />}
       {!code ? (
-        <div className="row">
+        <div className="row" style={{ alignItems: "flex-end" }}>
           <div className="field" style={{ flex: "1 1 14rem" }}><label htmlFor="label">Nombre del collar (opcional)</label>
             <input id="label" value={label} maxLength={120} onChange={(e) => setLabel(e.target.value)} placeholder="Collar de Luna" /></div>
           <button className="btn" disabled={busy} onClick={create}>{busy ? "Generando" : "Generar código"}</button>
