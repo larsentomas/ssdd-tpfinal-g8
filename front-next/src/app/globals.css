@@ -121,9 +121,20 @@ p { margin: 0; }
 .filters { display: grid; gap: var(--space-sm); grid-template-columns: minmax(0, 1fr); align-items: flex-end; }
 @media (min-width: 40rem) { .filters { grid-template-columns: repeat(2, minmax(0, 1fr)) auto; } }
 .table tr.unread td { background: var(--alert-soft); }
-.rule { display: grid; gap: var(--space-sm); padding: var(--space-md) 0; border-top: 1px solid var(--line); }
-.rule-controls { display: flex; flex-wrap: wrap; gap: var(--space-sm) 1.25rem; align-items: flex-end; }
-.rule-controls .field { width: 11rem; }
+.rule { display: grid; gap: var(--space-sm); padding: var(--space-md) 0; border-top: 1px solid var(--line); container-type: inline-size; }
+/* Alineación por los inputs: todo arranca arriba; la etiqueta ocupa siempre una línea
+   (alto = line-height 1.5 x --t-s + gap de .field) y los controles sin etiqueta bajan eso mismo.
+   El texto de ayuda queda debajo del input sin empujarlo. */
+.rule-controls { --rule-label-h: calc(var(--t-s) * 1.5 + .3rem); display: flex; flex-wrap: wrap; gap: var(--space-sm) 1.25rem; align-items: flex-start; }
+.rule-controls .field { min-width: 11rem; }
+.rule-controls .field label { white-space: nowrap; }
+.rule-controls > .check, .rule-controls > .btn { margin-top: var(--rule-label-h); }
+.rule-controls > .btn { min-height: var(--hit); }
+@container (max-width: 30rem) {
+  .rule-controls > .check { margin-top: 0; }
+  .rule-controls .field, .rule-controls > .btn { flex: 1 1 100%; }
+  .rule-controls > .btn { margin-top: 0; }
+}
 .map-box { order: -1; }
 @media (min-width: 60rem) { .map-box { order: 0; } }
 
