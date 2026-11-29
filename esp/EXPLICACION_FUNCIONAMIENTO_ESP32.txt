@@ -269,7 +269,7 @@ Grupo 8 funcione sin falsas alarmas ni bloqueos:
 6. QUE HAY EN CADA ARCHIVO DE LA CARPETA `esp/`
 --------------------------------------------------------------------------------
   esp/
-  |-- README.md
+  |-- (documentación en ../README.md)
   |     Documentación técnica resumida, pinout, comandos de compilación y
   |     justificación de requisitos no funcionales para la entrega.
   |-- EXPLICACION_FUNCIONAMIENTO_ESP32.txt

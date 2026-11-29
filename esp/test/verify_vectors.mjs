@@ -249,11 +249,11 @@ test('Conversión de escala E6 -> E7, fix 0/1/2 -> 0/2/3, opcodes invertidos y T
 });
 
 test('Todos los archivos C++ esperados y artefactos Wokwi existen en esp/ y collar/', () => {
+  assert.ok(fs.existsSync(path.join(ESP_DIR, '..', 'README.md')), 'Falta README unificado del proyecto');
   const requiredEspFiles = [
     'platformio.ini',
     'wokwi.toml',
     'diagram.json',
-    'README.md',
     'EXPLICACION_FUNCIONAMIENTO_ESP32.txt',
     'include/ble_profile.h',
     'include/ble_codec.h',
@@ -280,7 +280,6 @@ test('Todos los archivos C++ esperados y artefactos Wokwi existen en esp/ y coll
   }
 
   const requiredCollarFiles = [
-    'README.md',
     'EXPLICACION_FUNCIONAMIENTO_COLLAR.txt',
     'platformio.ini',
     'wokwi.toml',

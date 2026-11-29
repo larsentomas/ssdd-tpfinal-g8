@@ -183,7 +183,7 @@ firmware en `collar/` está optimizado especialmente:
 4. QUE HAY EN CADA ARCHIVO DE LA CARPETA `collar/`
 --------------------------------------------------------------------------------
   collar/
-  |-- README.md
+  |-- (documentación en ../README.md)
   |     Resumen técnico, pinout y comandos de compilación/simulación.
   |-- EXPLICACION_FUNCIONAMIENTO_COLLAR.txt
   |     Este archivo explicativo paso a paso.
