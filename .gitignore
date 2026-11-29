@@ -8,3 +8,6 @@ coverage/
 .next/
 out/
 .agents/
+
+# Local design review captures and tooling
+.hallmark/
