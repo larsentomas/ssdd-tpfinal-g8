@@ -11,7 +11,11 @@
 #include <Arduino.h>
 #endif
 
-#if defined(ARDUINO) && defined(ESP32)
+#ifndef DISABLE_BLE_HW
+#define DISABLE_BLE_HW 0
+#endif
+
+#if defined(ARDUINO) && defined(ESP32) && !DISABLE_BLE_HW
 #include <BLE2902.h>
 #include <BLEDevice.h>
 #include <BLEServer.h>
@@ -35,7 +39,7 @@ void print_hex_line(const char* tag, const uint8_t* data, size_t len) {
 }
 #endif
 
-#if defined(ARDUINO) && defined(ESP32)
+#if defined(ARDUINO) && defined(ESP32) && !DISABLE_BLE_HW
 portMUX_TYPE g_ble_mux = portMUX_INITIALIZER_UNLOCKED;
 
 BLECharacteristic* g_char_product = nullptr;
@@ -114,7 +118,11 @@ void BleBridge::onRawCommandWrite(const uint8_t* data, size_t len) {
   if (!decode_command_le(data, len, cmd)) {
     return;
   }
-#if defined(ARDUINO) && defined(ESP32)
+#ifndef DISABLE_BLE_HW
+#define DISABLE_BLE_HW 0
+#endif
+
+#if defined(ARDUINO) && defined(ESP32) && !DISABLE_BLE_HW
   portENTER_CRITICAL(&g_ble_mux);
 #endif
   if (cmd_count_ < kIncomingCmdQueueCap) {
@@ -122,7 +130,11 @@ void BleBridge::onRawCommandWrite(const uint8_t* data, size_t len) {
     cmd_ring_[tail] = cmd;
     ++cmd_count_;
   }
-#if defined(ARDUINO) && defined(ESP32)
+#ifndef DISABLE_BLE_HW
+#define DISABLE_BLE_HW 0
+#endif
+
+#if defined(ARDUINO) && defined(ESP32) && !DISABLE_BLE_HW
   portEXIT_CRITICAL(&g_ble_mux);
 #endif
 }
@@ -156,7 +168,11 @@ bool BleBridge::begin(const uint8_t uid[6], const char* initial_fw) {
   init_st.age_s = 65535U;
   encode_status_le(init_st, last_status_bytes_);
 
-#if defined(ARDUINO) && defined(ESP32)
+#ifndef DISABLE_BLE_HW
+#define DISABLE_BLE_HW 0
+#endif
+
+#if defined(ARDUINO) && defined(ESP32) && !DISABLE_BLE_HW
   const uint8_t uuid_svc[16] = {OB_UUID_SERVICE};
   const uint8_t uuid_prod[16] = {OB_UUID_PRODUCT};
   const uint8_t uuid_uid[16] = {OB_UUID_UID};
@@ -244,7 +260,11 @@ void BleBridge::setFwVersion(const char* fw_version) {
     return;
   }
   snprintf(fw_version_, sizeof(fw_version_), "%s", fw_version);
-#if defined(ARDUINO) && defined(ESP32)
+#ifndef DISABLE_BLE_HW
+#define DISABLE_BLE_HW 0
+#endif
+
+#if defined(ARDUINO) && defined(ESP32) && !DISABLE_BLE_HW
   if (g_char_fw) {
     g_char_fw->setValue(reinterpret_cast<uint8_t*>(fw_version_), strlen(fw_version_));
   }
@@ -253,7 +273,11 @@ void BleBridge::setFwVersion(const char* fw_version) {
 
 void BleBridge::updateLocation(const ob_location_t& loc, bool notify_now) {
   encode_location_le(loc, last_loc_bytes_);
-#if defined(ARDUINO) && defined(ESP32)
+#ifndef DISABLE_BLE_HW
+#define DISABLE_BLE_HW 0
+#endif
+
+#if defined(ARDUINO) && defined(ESP32) && !DISABLE_BLE_HW
   if (g_char_location) {
     g_char_location->setValue(last_loc_bytes_, BLE_LOCATION_BYTES);
     if (notify_now && connected_) {
@@ -272,7 +296,11 @@ void BleBridge::updateLocation(const ob_location_t& loc, bool notify_now) {
 
 void BleBridge::updateStatus(const ob_status_t& status, bool notify_now) {
   encode_status_le(status, last_status_bytes_);
-#if defined(ARDUINO) && defined(ESP32)
+#ifndef DISABLE_BLE_HW
+#define DISABLE_BLE_HW 0
+#endif
+
+#if defined(ARDUINO) && defined(ESP32) && !DISABLE_BLE_HW
   if (g_char_status) {
     g_char_status->setValue(last_status_bytes_, BLE_STATUS_BYTES);
     if (notify_now && connected_) {
@@ -292,7 +320,11 @@ void BleBridge::updateStatus(const ob_status_t& status, bool notify_now) {
 void BleBridge::notifyAck(const ob_ack_t& ack) {
   uint8_t bytes[BLE_ACK_BYTES];
   encode_ack_le(ack, bytes);
-#if defined(ARDUINO) && defined(ESP32)
+#ifndef DISABLE_BLE_HW
+#define DISABLE_BLE_HW 0
+#endif
+
+#if defined(ARDUINO) && defined(ESP32) && !DISABLE_BLE_HW
   if (g_char_ack) {
     g_char_ack->setValue(bytes, BLE_ACK_BYTES);
     if (connected_) {
@@ -306,7 +338,11 @@ void BleBridge::notifyAck(const ob_ack_t& ack) {
 }
 
 bool BleBridge::pollCommand(ob_command_t& out_cmd) {
-#if defined(ARDUINO) && defined(ESP32)
+#ifndef DISABLE_BLE_HW
+#define DISABLE_BLE_HW 0
+#endif
+
+#if defined(ARDUINO) && defined(ESP32) && !DISABLE_BLE_HW
   if (need_restart_adv_) {
     need_restart_adv_ = false;
     BLEDevice::startAdvertising();
@@ -325,7 +361,11 @@ bool BleBridge::pollCommand(ob_command_t& out_cmd) {
 #endif
 
   bool has_cmd = false;
-#if defined(ARDUINO) && defined(ESP32)
+#ifndef DISABLE_BLE_HW
+#define DISABLE_BLE_HW 0
+#endif
+
+#if defined(ARDUINO) && defined(ESP32) && !DISABLE_BLE_HW
   portENTER_CRITICAL(&g_ble_mux);
 #endif
   if (cmd_count_ > 0U) {
@@ -334,7 +374,11 @@ bool BleBridge::pollCommand(ob_command_t& out_cmd) {
     --cmd_count_;
     has_cmd = true;
   }
-#if defined(ARDUINO) && defined(ESP32)
+#ifndef DISABLE_BLE_HW
+#define DISABLE_BLE_HW 0
+#endif
+
+#if defined(ARDUINO) && defined(ESP32) && !DISABLE_BLE_HW
   portEXIT_CRITICAL(&g_ble_mux);
 #endif
   return has_cmd;

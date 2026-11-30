@@ -343,7 +343,7 @@ Grupo 8 funcione sin falsas alarmas ni bloqueos:
 A) Verificar los vectores oficiales desde la PC (con Node.js):
    Desde la raíz del repositorio:
      node esp/test/verify_vectors.mjs
-   Resultado esperado: "Resumen: 7 suites verificadas sin errores."
+   Resultado esperado: "Resumen: 9 suites verificadas sin errores."
 
 B) Compilar el firmware con PlatformIO:
    Desde la carpeta `esp/`:

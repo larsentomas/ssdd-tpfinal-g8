@@ -536,13 +536,15 @@ pio run -e nanoatmega328        # Simulación Wokwi (RadioSim + ruta NMEA PROGME
 pio run -e nanoatmega328_lora   # Placa física Arduino Nano + SX1278
 ```
 
-En Wokwi (abriendo `collar/diagram.json` y `collar/wokwi.toml`), podés mover el **potenciómetro deslizable (`A0`)** para variar la batería de `0%` a `100%` y usar el monitor serie (`115200`):
+En Wokwi (abriendo `collar/diagram.json` y `collar/wokwi.toml`), podés mover el **potenciómetro deslizable (`A0`)** para variar la batería de `0%` a `100%` y usar el monitor serie (`115200`, con eco local y resumen legible):
 - `TX_NOW`: avanza un punto GPS y transmite telemetría inmediata.
-- `CMD_RX <hex>`: inyecta un comando `0x02` en hex (ej. `AA 55 01 02 0D 08 01 01 02 01 0A BB 41` para `FIND_ME 10 s`).
+- `CMD_RX <hex>`: inyecta un comando `0x02` en hex con o sin espacios (ej. `AA 55 01 02 0D 08 01 01 02 01 0A BB 41` para `FIND_ME 10 s`).
 - `SET_BAT <0..100|255|ADC>`: fija batería manual o vuelve al potenciómetro `A0`.
 - `SET_FIX <0|2|3|AUTO>`: fuerza estado del GPS (`0` sin fix, `2D`, `3D`, `AUTO`).
 - `SET_DEV_ID <hex4>`: cambia el `DEV_ID` (por defecto `0801`, Grupo 8 Collar 1).
 - `STATUS`: muestra el estado actual del Collar.
+
+Parámetros configurables en `collar/include/collar_config.h`: `DEFAULT_COLLAR_DEV_ID`, `COLLAR_DEFAULT_INTERVAL_S`, `USE_SIM_GPS` y `DISABLE_LORA_FALLBACK`.
 
 ## 5. Unidad ESP32
 
@@ -605,12 +607,12 @@ Configuración por defecto para **Wemos D1 R32** + **SX1278 Ra-01**:
 | `LORA_SCK` / `MISO` / `MOSI` | `18` / `19` / `23` | Bus SPI hacia SX1278 |
 | `LORA_SS` / `RST` / `DIO0` | `5` / `14` / `26` | Control SX1278 |
 | `UNIT_LED_PIN` | `2` | LED de estado (`collar_online` / RX) |
-| `UNIT_BUZZER_PIN` | `25` | Buzzer local (confirmación / alerta offline) |
+| `UNIT_BUZZER_PIN` | `25` | Buzzer local con `tone()` (`2000 Hz` ACK OK / `1200 Hz` offline) |
 | `RADIO_SIM` UART2 (opcional) | `16` (RX) / `17` (TX) | Si `RADIO_SIM_USE_UART2 = 1` |
 
-- `UNIT_GROUP_ID = 8`, `UNIT_COLLAR_NUM = 1` $\implies$ `DEFAULT_LINKED_DEV_ID = 0x0801`.
-- Para pruebas cruzadas con otro grupo, editar el archivo existente `esp/include/config.h` o enviar por consola `SET_DEV_ID 0401`.
-- Para compilar con módulo LoRa físico usar el entorno PlatformIO `wemos_d1_r32_lora` (`USE_RADIO_SIM=0`).
+- Parámetros configurables en `esp/include/config.h`: `UNIT_GROUP_ID = 8`, `UNIT_COLLAR_NUM = 1` (`DEFAULT_LINKED_DEV_ID = 0x0801`), `DISABLE_LORA_FALLBACK` y `RADIO_SIM_USE_UART2`.
+- Para pruebas cruzadas con otro grupo, editar `esp/include/config.h` o enviar por consola `SET_DEV_ID 0401`.
+- Para hardware real con LoRa SX1278 y BLE Bluedroid activo usar el entorno `wemos_d1_r32_lora` (`USE_RADIO_SIM=0`, `DISABLE_BLE_HW=0`). El entorno `wemos_d1_r32` compila con `USE_RADIO_SIM=1` y `DISABLE_BLE_HW=1` porque Wokwi no emula hardware BLE.
 
 ---
 
@@ -650,26 +652,26 @@ Verifica:
 #### 2. Compilación y simulación en Wokwi — Unidad ESP32 (`esp/`)
 ```sh
 cd esp
-pio run -e wemos_d1_r32        # firmware para Wokwi / RadioSim
-pio run -e wemos_d1_r32_lora   # firmware para placa real con SX1278
+pio run -e wemos_d1_r32        # firmware para Wokwi (RadioSim + BLE simulado por consola)
+pio run -e wemos_d1_r32_lora   # firmware para placa real (SX1278 + BLE Bluedroid real)
 ```
-En Wokwi (extensión de VS Code con `esp/wokwi.toml` y `esp/diagram.json`), la consola serie (`115200`) acepta tanto tramas binarias `AA 55 ...` como comandos de inspección/prueba:
-- `LORA_RX AA550101170801000106FDEFFD36FC852AE85500025C3E` — inyecta una trama LoRa en hex.
-- `BLE_CMD 0700010a00` — simula la escritura de un `COMMAND` BLE (5 bytes LE: `find_me 10 s`).
+En Wokwi (extensión de VS Code con `esp/wokwi.toml` y `esp/diagram.json`), la consola serie (`115200`, con eco local y resumen legible) acepta tramas binarias `AA 55 ...` y comandos de prueba con bytes hex con o sin espacios:
+- `LORA_RX AA 55 01 01 17 08 01 00 01 06 FD EF FD 36 FC 85 2A E8 55 00 02 5C 3E` — inyecta una trama LoRa en hex.
+- `BLE_CMD 07 00 01 0a 00` — simula la escritura de un `COMMAND` BLE (5 bytes LE: `find_me 10 s`).
 - `SET_DEV_ID 0401` — cambia en caliente el `DEV_ID` vinculado para pruebas cruzadas.
 - `STATUS` — imprime estado completo de `LOCATION`, `STATUS`, `FW_VERSION` y contadores.
 
 ### Justificación de Requisitos No Funcionales (Consigna §4)
 
-| Requisito | Técnica aplicada en `esp/` |
-| --- | --- |
-| **Recuperación** | Watchdog hardware (`esp_task_wdt`) con reset automático ante bloqueos; re-advertising BLE automático al desconectarse el central; fallback automático a `RadioSim` si el SX1278 no está conectado (configurable). |
-| **Estado seguro** | Sin `delay()` bloqueantes en el loop principal; buzzer y pulsos LED gobernados por `millis()` con auto-apagado garantizado; inicialización segura de batería en `255` (`0xFF`) y `fix = 0` (`lat = lon = 0`). |
-| **Estabilidad** | Memoria 100% estática en buffers de trama (64 B / 128 B) y cola circular de comandos (`8` slots), evitando fragmentación del heap en operación continua. |
-| **Integridad y Trazabilidad** | Validación estricta de 7 pasos con `CRC-16/CCITT-FALSE`; deduplicación de últimos `4` `SEQ` con limpieza por bit `REINICIO`; secuencia monotónica independiente `STATUS.seq` y `age_s` saturado en `65535`. |
-| **Tolerancia a fallas de enlace** | Reintentos hasta `3` veces con el mismo `CMD_ID`; detección activa de `collar_online = false` por `T_offline`; cola BLE-a-loop protegida por sección crítica `portMUX_TYPE`. |
-| **Seguridad y Entradas no confiables** | Sin credenciales ni claves en `config.example.h`/`config.h`/Wokwi; validación de rangos en `COMMAND` (`find_me 0..60`, `set_interval 5..3600`), tamaño exacto de paquetes GATT y límites de TLV antes de leer memoria. |
-| **Modularidad, Independencia y Configurabilidad** | Separación estricta entre protocolo puro (`protocol_v1`, `ble_codec`, `unit_state`), abstracción `IRadio` (`RadioLoRa` / `RadioSim`) y `BleBridge`; parámetros y `DEV_ID` aislados en `config.h`. |
+| Requisito | Técnica aplicada en `esp/` (Unidad ESP32) | Técnica aplicada en `collar/` (Arduino Nano) |
+| --- | --- | --- |
+| **Recuperación** | Watchdog hardware (`esp_task_wdt`) con reset automático; re-advertising BLE automático al desconectarse el central; fallback a `RadioSim` si no hay SX1278. | Watchdog AVR (`WDTO_8S`); emite `REINICIO = 1` + TLV `FW_VERSION` en las primeras 3 tramas tras reset; fallback a `RadioSim`. |
+| **Estado seguro** | Sin `delay()` bloqueantes en `loop()`; LED y buzzer (`tone()`) gobernados por `millis()` con auto-apagado; batería inicial `255` (`0xFF`) y `fix = 0` (`lat = lon = 0`). | Sin `delay()` bloqueantes; `FIND_ME` (LED + buzzer `tone()`) con auto-apagado local garantizado al vencer `N` s; sin fix envía `lat = lon = 0`. |
+| **Estabilidad** | Memoria 100% estática en buffers de trama (64 B / 128 B) y cola circular (`8` slots), evitando fragmentación del heap. | Ruta NMEA y strings de consola en Flash (`PROGMEM` / `F(...)`), manteniendo RAM en ~54% (1107/2048 B); aritmética entera GPS (`rawLat`/`rawLng`) sin pérdida `float` en AVR. |
+| **Integridad y Trazabilidad** | Validación estricta de 7 pasos con `CRC-16/CCITT-FALSE`; dedup de últimos `4` `SEQ` con limpieza por `REINICIO`; `STATUS.seq` monotónico independiente y `age_s` saturado en `65535`. | Validación de 7 pasos con `CRC-16/CCITT-FALSE`; `SEQ` incremental; idempotencia por `CMD_ID` (retransmite `ACK` sin re-ejecutar). |
+| **Tolerancia a fallas de enlace** | Reintentos hasta `3` veces cada `1 s` con el mismo `CMD_ID`; despacho `< 100 ms` si `ESCUCHA_CONTINUA = 0`; detección activa de `collar_online = false` por `T_offline`; cola BLE protegida con `portMUX_TYPE`. | Ventana RX de `500 ms` post-TX en modo ahorro (`>= 100 s`), extensible `+500 ms` por comando; `RadioSim` con re-sincronización byte a byte. |
+| **Seguridad y Entradas no confiables** | Sin credenciales en firmware/Wokwi; validación de rangos (`find_me 0..60`, `set_interval 5..3600`), tamaño GATT y límites de TLV antes de leer memoria. | Sin secretos en código; rechaza parámetros fuera de rango con `ACK INVALID_PARAM` y opcodes desconocidos con `ACK UNSUPPORTED`. |
+| **Modularidad, Independencia y Configurabilidad** | Separación protocolo puro (`protocol_v1`, `ble_codec`, `unit_state`), `IRadio` (`RadioLoRa`/`RadioSim`) y `BleBridge`; parámetros y `DEV_ID` en `config.h`. | Separación protocolo (`protocol_v1`, `collar_state`), GPS (`GpsNmeaSource` con `TinyGPS++`) e `IRadio`; parámetros y `DEV_ID` en `collar_config.h`. |
 
 ### Carga física y diferencias por sistema operativo
 

@@ -70,8 +70,8 @@ size_t g_serial_line_len = 0;
 bool g_in_binary_rx = false;
 uint32_t g_last_binary_rx_ms = 0;
 
-void start_buzzer_pulse(uint32_t now_ms, uint32_t duration_ms) {
-  digitalWrite(UNIT_BUZZER_PIN, HIGH);
+void start_buzzer_pulse(uint32_t now_ms, uint32_t duration_ms, uint16_t freq_hz = 2000U) {
+  tone(UNIT_BUZZER_PIN, freq_hz);
   g_buzzer_until_ms = now_ms + duration_ms;
 }
 
@@ -154,6 +154,26 @@ void apply_step_output(const ob::UnitStepOutput& out, uint32_t now_ms) {
   if (out.notify_status) {
     g_ble.updateStatus(g_unit.status(), true);
   }
+  if (out.notify_location || out.notify_status) {
+    const ob_location_t& loc = g_unit.location();
+    const ob_status_t& st = g_unit.status();
+    Serial.print("  -> Unidad: online=");
+    Serial.print((st.flags & 0x01U) ? "true" : "false");
+    Serial.print(" | BAT=");
+    if (st.battery_pct == 255U) Serial.print("?");
+    else { Serial.print(st.battery_pct); Serial.print("%"); }
+    Serial.print(" | GPS fix=");
+    Serial.print(loc.fix);
+    if (loc.fix != 0U) {
+      Serial.print(" (");
+      Serial.print(static_cast<double>(loc.lat_e7) / 1e7, 6);
+      Serial.print(", ");
+      Serial.print(static_cast<double>(loc.lon_e7) / 1e7, 6);
+      Serial.print(")");
+    }
+    Serial.print(" | ble_seq=");
+    Serial.println(st.seq);
+  }
   for (uint8_t i = 0U; i < out.ack_count; ++i) {
     g_ble.notifyAck(out.acks[i]);
     if (out.acks[i].result == ob::BLE_ACK_OK) {
@@ -164,7 +184,7 @@ void apply_step_output(const ob::UnitStepOutput& out, uint32_t now_ms) {
   const bool online_now = g_unit.collarOnline();
   if (g_prev_collar_online && !online_now) {
     Serial.println("[UNIT] Alerta: collar_online=false (T_offline vencido)");
-    start_buzzer_pulse(now_ms, 200UL);
+    start_buzzer_pulse(now_ms, 250UL, 1200U);
   } else if (!g_prev_collar_online && online_now) {
     Serial.println("[UNIT] Collar online");
   }
@@ -341,18 +361,26 @@ void poll_serial_console_and_sim(uint32_t now_ms) {
       }
     }
 
-    if (b == '\r') {
+    if (b == '\r' || b == '\n') {
+      if (g_serial_line_len > 0U) {
+        Serial.println();
+        g_serial_line[g_serial_line_len] = '\0';
+        handle_console_command(g_serial_line, now_ms);
+        g_serial_line_len = 0U;
+      }
       continue;
     }
-    if (b == '\n') {
-      g_serial_line[g_serial_line_len] = '\0';
-      handle_console_command(g_serial_line, now_ms);
-      g_serial_line_len = 0U;
+    if (b == 0x08U || b == 0x7FU) {
+      if (g_serial_line_len > 0U) {
+        --g_serial_line_len;
+        Serial.print("\b \b");
+      }
       continue;
     }
     if (b >= 0x20U && b < 0x7FU) {
       if (g_serial_line_len + 1U < sizeof(g_serial_line)) {
         g_serial_line[g_serial_line_len++] = static_cast<char>(b);
+        Serial.write(b);
       } else {
         g_serial_line_len = 0U;
       }
@@ -374,6 +402,7 @@ void poll_serial_console_and_sim(uint32_t now_ms) {
 
 void update_local_indicators(uint32_t now_ms) {
   if (g_buzzer_until_ms != 0U && static_cast<int32_t>(now_ms - g_buzzer_until_ms) >= 0) {
+    noTone(UNIT_BUZZER_PIN);
     digitalWrite(UNIT_BUZZER_PIN, LOW);
     g_buzzer_until_ms = 0U;
   }

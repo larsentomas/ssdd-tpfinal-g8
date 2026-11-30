@@ -167,7 +167,7 @@ tiene solo **2.048 bytes (2 KB) de RAM** y **30.720 bytes de Flash**. Por eso el
 firmware en `collar/` está optimizado especialmente:
   - Ruta NMEA en `PROGMEM` y textos de consola con `F("...")`: ocupan 0 bytes
     de RAM. Resultado compilado real: **1.107 bytes de RAM (54.1%)** y
-    **20.796 bytes de Flash (67.7%)**, dejando casi 1 KB de RAM libre para el stack.
+    **21.854 bytes de Flash (71.1%)**, dejando casi 1 KB de RAM libre para el stack.
   - Coordenadas sin pérdida de precisión AVR: en Arduino Nano `double` equivale
     a `float` de 32 bits (que pierde precisión decimal en coordenadas GPS). Por
     eso `gps_nmea.cpp` lee `rawLat()` y `rawLng()` directamente en grados y

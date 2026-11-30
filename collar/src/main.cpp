@@ -73,6 +73,20 @@ uint8_t read_battery_pct() {
   return static_cast<uint8_t>((static_cast<uint32_t>(raw) * 100UL + 511UL) / 1023UL);
 }
 
+void print_e6_decimal(int32_t v) {
+  if (v < 0) {
+    Serial.print('-');
+    v = -v;
+  }
+  Serial.print(v / 1000000L);
+  Serial.print('.');
+  const long frac = v % 1000000L;
+  for (long d = 100000L; d >= 10L && frac < d; d /= 10L) {
+    Serial.print('0');
+  }
+  Serial.print(frac);
+}
+
 void print_hex_bytes(const uint8_t* data, size_t len) {
   for (size_t i = 0U; i < len; ++i) {
     if (i > 0U) Serial.print(' ');
@@ -97,6 +111,40 @@ void dispatch_outputs(const ob::CollarStepOutput& out, uint32_t now_ms) {
     Serial.print(F(" hex="));
     print_hex_bytes(out.tx_frames[i], out.tx_lens[i]);
     Serial.println();
+
+    if (type == ob::FRAME_TYPE_TELEMETRY && out.tx_lens[i] >= ob::PROTO_TELEMETRY_BASE_LEN) {
+      const uint16_t seq = ob::read_u16_be(&out.tx_frames[i][7]);
+      const uint8_t flags = out.tx_frames[i][9];
+      const uint8_t fix = flags & ob::FLAG_FIX_MASK;
+      const int32_t lat_e6 = ob::read_i32_be(&out.tx_frames[i][10]);
+      const int32_t lon_e6 = ob::read_i32_be(&out.tx_frames[i][14]);
+      const uint8_t bat = out.tx_frames[i][18];
+      Serial.print(F("  -> SEQ="));
+      Serial.print(seq);
+      Serial.print(F(" | BAT="));
+      if (bat == 0xFFU) Serial.print(F("?"));
+      else { Serial.print(bat); Serial.print('%'); }
+      Serial.print(F(" | GPS="));
+      if (fix == 0U) Serial.print(F("SIN_FIX"));
+      else {
+        Serial.print(fix == ob::LORA_FIX_3D ? F("3D (") : F("2D ("));
+        print_e6_decimal(lat_e6);
+        Serial.print(F(", "));
+        print_e6_decimal(lon_e6);
+        Serial.print(')');
+      }
+      Serial.print(F(" | Ahorro="));
+      Serial.print((flags & ob::FLAG_POWER_SAVE) ? 1 : 0);
+      Serial.print(F(" | Reinicio="));
+      Serial.println((flags & ob::FLAG_REBOOT) ? 1 : 0);
+    } else if (type == ob::FRAME_TYPE_ACK && out.tx_lens[i] == ob::PROTO_ACK_LEN) {
+      Serial.print(F("  -> ACK cmd_id="));
+      Serial.print(out.tx_frames[i][7]);
+      Serial.print(F(" cmd=0x"));
+      Serial.print(out.tx_frames[i][8], HEX);
+      Serial.print(F(" result="));
+      Serial.println(out.tx_frames[i][9]);
+    }
 
     digitalWrite(COLLAR_LED_PIN, HIGH);
     g_tx_led_until_ms = now_ms + 70UL;
@@ -285,16 +333,26 @@ void poll_serial_console_and_sim(uint32_t now_ms) {
       }
     }
 
-    if (b == '\r') continue;
-    if (b == '\n') {
-      g_console_buf[g_console_len] = '\0';
-      handle_console_command(g_console_buf, now_ms);
-      g_console_len = 0U;
+    if (b == '\r' || b == '\n') {
+      if (g_console_len > 0U) {
+        Serial.println();
+        g_console_buf[g_console_len] = '\0';
+        handle_console_command(g_console_buf, now_ms);
+        g_console_len = 0U;
+      }
+      continue;
+    }
+    if (b == 0x08U || b == 0x7FU) {
+      if (g_console_len > 0U) {
+        --g_console_len;
+        Serial.print(F("\b \b"));
+      }
       continue;
     }
     if (b >= 0x20U && b < 0x7FU) {
       if (g_console_len + 1U < sizeof(g_console_buf)) {
         g_console_buf[g_console_len++] = static_cast<char>(b);
+        Serial.write(b);
       } else {
         g_console_len = 0U;
       }
