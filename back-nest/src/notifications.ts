@@ -22,11 +22,13 @@ import { FeedDto, RuleDto, SettingsDto, SubscriptionDto } from './dtos';
 import { fail, pageView } from './common';
 import { NotificationWorker } from './notification-worker';
 import { PushTransport, PushWorker, validatePushEndpoint } from './push';
+import { EmailWorker, EmailTransport } from './email';
 function ruleView(r: any) {
   return {
     type: r.type,
     enabled: r.enabled,
     push: r.push,
+    email: r.email,
     threshold: r.threshold,
     delaySeconds: r.delay_seconds,
     cooldownSeconds: r.cooldown_seconds,
@@ -59,6 +61,10 @@ export class NotificationsService {
       "UPDATE push_deliveries SET next_attempt_at=now() WHERE user_id=$1 AND status='pending' AND deferred",
       [userId],
     );
+    await this.db.query(
+      "UPDATE email_deliveries SET next_attempt_at=now() WHERE user_id=$1 AND status='pending' AND deferred",
+      [userId],
+    );
     return this.settings(userId);
   }
   async rules(userId: string, petId: string) {
@@ -80,8 +86,10 @@ export class NotificationsService {
       fail(400, 'VALIDATION_ERROR', 'Rule values cannot be null.');
     if (d.push && !process.env.VAPID_PUBLIC_KEY)
       fail(503, 'PUSH_NOT_CONFIGURED', 'Web Push is not configured.');
+    if (d.email && !process.env.MAIL_HOST)
+      fail(503, 'EMAIL_NOT_CONFIGURED', 'Email delivery is not configured.');
     const [r] = await this.db.query(
-      'UPDATE notification_rules SET enabled=COALESCE($3,enabled),push=COALESCE($4,push),threshold=COALESCE($5,threshold),delay_seconds=COALESCE($6,delay_seconds),cooldown_seconds=COALESCE($7,cooldown_seconds) WHERE pet_id=$1 AND type=$2 RETURNING *',
+      'UPDATE notification_rules SET enabled=COALESCE($3,enabled),push=COALESCE($4,push),threshold=COALESCE($5,threshold),delay_seconds=COALESCE($6,delay_seconds),cooldown_seconds=COALESCE($7,cooldown_seconds),email=COALESCE($8,email) WHERE pet_id=$1 AND type=$2 RETURNING *',
       [
         petId,
         type,
@@ -90,9 +98,15 @@ export class NotificationsService {
         d.threshold ?? null,
         d.delaySeconds ?? null,
         d.cooldownSeconds ?? null,
+        d.email ?? null,
       ],
     );
     if (!r) fail(404, 'RULE_NOT_FOUND', 'Rule not found.');
+    if (!r.enabled || !r.email)
+      await this.db.query(
+        "UPDATE email_deliveries SET status='cancelled' WHERE status IN ('pending','processing') AND notification_id IN (SELECT id FROM notifications WHERE pet_id=$1 AND type=$2)",
+        [petId, type],
+      );
     return ruleView(r);
   }
   async feed(userId: string, q: FeedDto) {
@@ -195,12 +209,23 @@ export class NotificationsController {
       "SELECT count(*) FILTER(WHERE status='pending')::int pending,count(*) FILTER(WHERE status='failed')::int failed FROM push_deliveries WHERE user_id=$1",
       [r.user.id],
     );
-    return { ...this.worker.diagnostics, push: counts };
+    const [email] = await this.db.query(
+      "SELECT count(*) FILTER(WHERE status IN ('pending','processing'))::int pending,count(*) FILTER(WHERE status='failed')::int failed FROM email_deliveries WHERE user_id=$1",
+      [r.user.id],
+    );
+    return { ...this.worker.diagnostics, push: counts, email };
   }
 }
 @Module({
   imports: [PetsModule],
   controllers: [NotificationsController],
-  providers: [NotificationsService, NotificationWorker, PushWorker, PushTransport],
+  providers: [
+    NotificationsService,
+    NotificationWorker,
+    PushWorker,
+    PushTransport,
+    EmailWorker,
+    EmailTransport,
+  ],
 })
 export class NotificationsModule {}

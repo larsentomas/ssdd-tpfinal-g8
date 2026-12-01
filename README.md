@@ -1,6 +1,6 @@
 # Huella · Seguimiento de mascotas · Grupo 8
 
-TP Final de Sistemas Distribuidos: collar Arduino Nano, unidad ESP32, backend NestJS y frontend Next.js integrados con **Ovenbird IoT Cloud**. Variante **notificaciones configurables**: reglas por mascota para batería baja, pérdida y recuperación de conexión, historial y Web Push con horario de silencio.
+TP Final de Sistemas Distribuidos: collar Arduino Nano, unidad ESP32, backend NestJS y frontend Next.js integrados con **Ovenbird IoT Cloud**. Variante **notificaciones configurables**: reglas por mascota para batería baja, pérdida y recuperación de conexión, historial, Web Push y correo electrónico con horario de silencio.
 
 ## 1. Arquitectura
 
@@ -18,7 +18,7 @@ flowchart LR
 
 | Directorio | Responsabilidad |
 | --- | --- |
-| [back-nest](back-nest/) | Usuarios, mascotas, vínculos, persistencia, reglas y entregas Push |
+| [back-nest](back-nest/) | Usuarios, mascotas, vínculos, persistencia, reglas y entregas Push/correo |
 | [front-next](front-next/) | Autenticación, CRUD, collares, mapa y alertas |
 | [collar](collar/) | GPS, batería, radio y actuadores del Arduino Nano v3 |
 | [esp](esp/) | Radio y puente BLE en Wemos D1 R32, producto `ob.lora.unit` |
@@ -63,6 +63,7 @@ test -f front-next/.env.local || cp front-next/.env.example front-next/.env.loca
 | `OVENBIRD_CLIENT_ID`, `OVENBIRD_CLIENT_SECRET` | Credenciales del tenant del grupo |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Web Push; configurar las tres o dejarlas vacías |
 | `PUSH_ALLOWED_HOSTS` | Proveedores Push HTTPS permitidos; ver valores de la plantilla |
+| `MAIL_HOST`, `MAIL_PORT`, `MAIL_USER`, `MAIL_PASSWORD`, `MAIL_FROM` | SMTP para alertas por correo; configurar todos o dejar sin configurar |
 | `front-next/.env.local`: `NEXT_PUBLIC_API_URL` | `http://localhost:3001/api/v1` |
 | `NEXT_PUBLIC_OVENBIRD_URL` | URL base de Ovenbird, sin `/docs` ni `/v1` |
 
@@ -111,7 +112,11 @@ VAPID_SUBJECT=mailto:tu-correo@ejemplo.com
 
 Reiniciar el backend. En Huella → **Preferencias**, activar notificaciones y aceptar el permiso **en cada navegador**; habilitar **Push** en las reglas deseadas. Requiere HTTPS o localhost. Conservar las claves; si cambian, renovar suscripciones. Sin VAPID, el feed de alertas sigue funcionando.
 
-### 2.4 Frontend y operación
+### 2.4 Correo electrónico
+
+Configurar `MAIL_HOST`, `MAIL_PORT`, `MAIL_USER`, `MAIL_PASSWORD` y `MAIL_FROM` en `back-nest/.env` con credenciales SMTP del proveedor y reiniciar el backend. El puerto 465 usa TLS implícito; otros puertos requieren STARTTLS. Habilitar **Email** en las reglas de alerta deseadas. El correo se envía al email de la cuenta y respeta el horario de silencio configurado. Sin SMTP configurado, la opción no se puede activar; la bandeja de alertas y Web Push continúan funcionando.
+
+### 2.5 Frontend y operación
 
 En otra terminal:
 
@@ -212,7 +217,7 @@ Reglas iniciales activas, Push desactivado y cooldown de 300 s:
 - **`offline`:** unidad offline o `collar_online=false`, demora 30 s (0–600).
 - **`back_online`:** recuperación de un incidente confirmado con unidad online y lectura vigente del collar.
 
-Cada regla admite `enabled`, `push` y `cooldownSeconds` (0–86400). El cooldown es espera mínima, **no repetición periódica**. Cambiar reglas no reproduce incidentes ya evaluados. El silencio usa zona IANA, admite cruzar medianoche y está desactivado inicialmente: el feed persiste de inmediato, el Push se difiere y agrupa en un resumen al terminar.
+Cada regla admite `enabled`, `push`, `email` y `cooldownSeconds` (0–86400). El cooldown es espera mínima, **no repetición periódica**. Cambiar reglas no reproduce incidentes ya evaluados. El silencio usa zona IANA, admite cruzar medianoche y está desactivado inicialmente: el feed persiste de inmediato, Push se difiere y agrupa en un resumen al terminar, y correo se difiere hasta el fin del silencio. Las entregas de correo tienen reintentos y se cancelan al desactivar la regla o desvincular/borrar la mascota.
 
 El worker procesa SSE, deduplica eventos y acepta solo señales más recientes; reconcilia snapshots al iniciar y cada 60 s, y evalúa temporizadores cada 15 s. Push se revisa cada 15 s, hasta cinco intentos; 404/410 eliminan suscripciones y otros 4xx salvo 429 son permanentes. El feed actualiza cada 20 s y el contador cada 30 s con la pestaña visible. Desvincular, borrar o desactivar reglas cancela entregas pendientes.
 
@@ -272,5 +277,3 @@ node esp/test/verify_vectors.mjs
 ```
 
 La suite C++ comprueba CRC, vectores, rechazo de tramas, codecs BLE, secuencias, comandos, GPS y estados collar/unidad. **El verificador Node requiere `ble_profile.h` y `ble-test-vectors.json` de referencia de la cátedra en la raíz; faltan en el repositorio.** Incorporarlos antes de ejecutarlo; el encabezado implementado no reemplaza el de referencia.
-
-

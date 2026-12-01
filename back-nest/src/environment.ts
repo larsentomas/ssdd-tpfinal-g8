@@ -12,5 +12,13 @@ export function validateEnvironment(env: Record<string, any>) {
   const vapid = ['VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY', 'VAPID_SUBJECT'];
   if (vapid.some((k) => env[k]) && !vapid.every((k) => env[k]))
     throw new Error('Configure all three VAPID variables or leave all empty');
+  const mail = ['MAIL_HOST', 'MAIL_PORT', 'MAIL_USER', 'MAIL_PASSWORD', 'MAIL_FROM'];
+  if (mail.some((k) => env[k]) && !mail.every((k) => env[k]))
+    throw new Error('Configure all five MAIL variables or leave all empty');
+  if (
+    env.MAIL_PORT &&
+    (!/^\d+$/.test(env.MAIL_PORT) || Number(env.MAIL_PORT) < 1 || Number(env.MAIL_PORT) > 65535)
+  )
+    throw new Error('MAIL_PORT must be between 1 and 65535');
   return env;
 }

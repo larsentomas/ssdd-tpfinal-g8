@@ -19,6 +19,7 @@ export interface Rule {
   type: RuleType;
   enabled: boolean;
   push: boolean;
+  email?: boolean;
   threshold: number;
   delay_seconds: number;
   cooldown_seconds: number;

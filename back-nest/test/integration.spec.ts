@@ -5,7 +5,14 @@ import request from 'supertest';
 import { randomUUID } from 'crypto';
 const integration = process.env.RUN_INTEGRATION === '1' ? describe : describe.skip;
 integration('backend with isolated PostgreSQL and mocked Ovenbird', () => {
-  let app: INestApplication, db: any, ob: any, worker: any, push: any, transport: any;
+  let app: INestApplication,
+    db: any,
+    ob: any,
+    worker: any,
+    push: any,
+    transport: any,
+    email: any,
+    mailTransport: any;
   let token: string, other: string, petId: string;
   const auth = () => ({ Authorization: `Bearer ${token}` });
   beforeAll(async () => {
@@ -18,6 +25,11 @@ integration('backend with isolated PostgreSQL and mocked Ovenbird', () => {
       JWT_SECRET: 'integration-only-secret-at-least-32-characters',
       OVENBIRD_MODE: 'mock',
       NODE_ENV: 'test',
+      MAIL_HOST: 'smtp.test',
+      MAIL_PORT: '587',
+      MAIL_USER: 'test-user',
+      MAIL_PASSWORD: 'test-password',
+      MAIL_FROM: 'alerts@example.test',
     });
     const { database } = await import('../src/database');
     await database.initialize();
@@ -28,6 +40,7 @@ integration('backend with isolated PostgreSQL and mocked Ovenbird', () => {
     const { OvenbirdGateway } = await import('../src/ovenbird');
     const { NotificationWorker } = await import('../src/notification-worker');
     const { PushWorker, PushTransport } = await import('../src/push');
+    const { EmailWorker, EmailTransport } = await import('../src/email');
     const { ProblemFilter } = await import('../src/problem.filter');
     app = await NestFactory.create(AppModule, { logger: false });
     app.setGlobalPrefix('api/v1', { exclude: ['health'] });
@@ -41,8 +54,11 @@ integration('backend with isolated PostgreSQL and mocked Ovenbird', () => {
     worker = app.get(NotificationWorker);
     push = app.get(PushWorker);
     transport = app.get(PushTransport);
+    email = app.get(EmailWorker);
+    mailTransport = app.get(EmailTransport);
     await worker.onModuleDestroy();
     await push.onModuleDestroy();
+    await email.onModuleDestroy();
   });
   afterAll(async () => {
     if (app) await app.close();
@@ -280,6 +296,32 @@ integration('backend with isolated PostgreSQL and mocked Ovenbird', () => {
     });
     expect((await db.query('SELECT state FROM device_states'))[0].state.battery.value).toBe(15);
   });
+  test('email rule requires SMTP configuration and is exposed by the API', async () => {
+    await link();
+    const host = process.env.MAIL_HOST;
+    delete process.env.MAIL_HOST;
+    try {
+      const unavailable = await request(app.getHttpServer())
+        .patch(`/api/v1/pets/${petId}/notification-rules/offline`)
+        .set(auth())
+        .send({ email: true })
+        .expect(503);
+      expect(unavailable.body.code).toBe('EMAIL_NOT_CONFIGURED');
+    } finally {
+      process.env.MAIL_HOST = host;
+    }
+    const enabled = await request(app.getHttpServer())
+      .patch(`/api/v1/pets/${petId}/notification-rules/offline`)
+      .set(auth())
+      .send({ email: true })
+      .expect(200);
+    expect(enabled.body.email).toBe(true);
+    const rules = await request(app.getHttpServer())
+      .get(`/api/v1/pets/${petId}/notification-rules`)
+      .set(auth())
+      .expect(200);
+    expect(rules.body.find((rule: any) => rule.type === 'offline').email).toBe(true);
+  });
   test('silence defers and groups Push; expired subscriptions are removed', async () => {
     await link();
     process.env.VAPID_PUBLIC_KEY = 'configured';
@@ -295,7 +337,7 @@ integration('backend with isolated PostgreSQL and mocked Ovenbird', () => {
     await request(app.getHttpServer())
       .patch(`/api/v1/pets/${petId}/notification-rules/low_battery`)
       .set(auth())
-      .send({ push: true })
+      .send({ push: true, email: true })
       .expect(200);
     const { DateTime } = await import('luxon');
     const now = DateTime.utc();
@@ -321,6 +363,10 @@ integration('backend with isolated PostgreSQL and mocked Ovenbird', () => {
       },
     });
     expect((await db.query('SELECT * FROM push_deliveries'))[0].deferred).toBe(true);
+    expect((await db.query('SELECT * FROM email_deliveries'))[0].deferred).toBe(true);
+    const mailSend = jest.spyOn(mailTransport, 'send').mockResolvedValue(undefined);
+    await email.deliver();
+    expect(mailSend).not.toHaveBeenCalled();
     await request(app.getHttpServer())
       .patch(`/api/v1/pets/${petId}/notification-rules/offline`)
       .set(auth())
@@ -345,6 +391,20 @@ integration('backend with isolated PostgreSQL and mocked Ovenbird', () => {
     expect(send.mock.calls[0][1]).toMatchObject({
       body: '2 avisos pendientes. Consultá el historial.',
     });
+    await email.deliver();
+    expect(mailSend).toHaveBeenCalledTimes(1);
+    expect(mailSend.mock.calls[0][0]).toMatch(/@test\.com$/);
+    expect(mailSend.mock.calls[0][2]).toContain('batería baja');
+    await db.query("UPDATE email_deliveries SET status='pending',next_attempt_at=now()");
+    mailSend.mockRejectedValue({ code: 'ECONNRESET' });
+    await email.deliver();
+    const mailRetry = await db.query(
+      'SELECT status,attempts,next_attempt_at FROM email_deliveries',
+    );
+    expect(mailRetry[0].status).toBe('pending');
+    expect(mailRetry[0].attempts).toBe(1);
+    expect(mailRetry[0].next_attempt_at).toBeInstanceOf(Date);
+    mailSend.mockRestore();
     await db.query("UPDATE push_deliveries SET status='pending',next_attempt_at=now()");
     send.mockRejectedValue({ statusCode: 503 });
     await push.deliver();

@@ -10,6 +10,7 @@ import type { ApiError } from "@/lib/api/problem";
 function RuleRow({ petId, rule }: { petId: string; rule: NotificationRule }) {
   const [enabled, setEnabled] = useState(rule.enabled);
   const [push, setPush] = useState(rule.push);
+  const [email, setEmail] = useState(rule.email);
   const [param, setParam] = useState(String((rule.type === "low_battery" ? rule.threshold : rule.delaySeconds) ?? (rule.type === "low_battery" ? 20 : 0)));
   const [cooldown, setCooldown] = useState(String(rule.cooldownSeconds ?? 0));
   const [busy, setBusy] = useState(false);
@@ -23,11 +24,11 @@ function RuleRow({ petId, rule }: { petId: string; rule: NotificationRule }) {
 
   async function save() {
     setBusy(true); setError(null); setSaved(false);
-    const body: NotificationRulePatch = { enabled, push, cooldownSeconds: Number(cooldown) };
+    const body: NotificationRulePatch = { enabled, push, email, cooldownSeconds: Number(cooldown) };
     if (rule.type === "low_battery") body.threshold = Number(param);
     if (rule.type === "offline") body.delaySeconds = Number(param);
     try { await notificationsApi.updateRule(petId, rule.type, body); setSaved(true); }
-    catch (e) { const a = toApiError(e); setError(a.code === "PUSH_NOT_CONFIGURED" ? "El servidor no tiene Web Push configurado." : a.detail); }
+    catch (e) { const a = toApiError(e); setError(a.code === "PUSH_NOT_CONFIGURED" ? "El servidor no tiene Web Push configurado." : a.code === "EMAIL_NOT_CONFIGURED" ? "El servidor no tiene correo SMTP configurado." : a.detail); }
     finally { setBusy(false); }
   }
   const id = `${petId}-${rule.type}`;
@@ -39,6 +40,7 @@ function RuleRow({ petId, rule }: { petId: string; rule: NotificationRule }) {
       <div className="rule-controls">
         <label className="check"><input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> Activa</label>
         <label className="check"><input type="checkbox" checked={push} onChange={(e) => setPush(e.target.checked)} /> Push</label>
+        <label className="check"><input type="checkbox" checked={email} onChange={(e) => setEmail(e.target.checked)} /> Email</label>
         {hasParam && <div className="field"><label htmlFor={`${id}-p`}>{rule.type === "low_battery" ? `Umbral (${min}-${max}%)` : `Demora (${min}-${max} s)`}</label>
           <input id={`${id}-p`} type="number" inputMode="numeric" min={min} max={max} value={param} onChange={(e) => setParam(e.target.value)} aria-invalid={!inRange(param, min, max)} /><span className="muted">{unit === "%" ? "de batería" : "segundos"}</span></div>}
         <div className="field"><label htmlFor={`${id}-c`}>Espera entre avisos (0-86400 s)</label>

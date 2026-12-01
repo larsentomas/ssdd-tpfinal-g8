@@ -30,6 +30,29 @@ export class InitialSchema1795380000000 implements MigrationInterface {
   }
 }
 
+export class EmailNotifications1796150000000 implements MigrationInterface {
+  async up(q: QueryRunner): Promise<void> {
+    await q.query(`
+      ALTER TABLE notification_rules ADD COLUMN email boolean NOT NULL DEFAULT false;
+      CREATE TABLE email_deliveries (
+        id uuid PRIMARY KEY,
+        user_id uuid NOT NULL REFERENCES users(id),
+        notification_id uuid NOT NULL REFERENCES notifications(id) ON DELETE CASCADE,
+        status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','processing','sent','failed','cancelled')),
+        attempts integer NOT NULL DEFAULT 0,
+        next_attempt_at timestamptz NOT NULL DEFAULT now(),
+        deferred boolean NOT NULL DEFAULT false,
+        claimed_at timestamptz,
+        UNIQUE(user_id,notification_id)
+      );
+      CREATE INDEX email_pending ON email_deliveries(next_attempt_at) WHERE status IN ('pending','processing');
+    `);
+  }
+  async down(q: QueryRunner): Promise<void> {
+    await q.query('DROP TABLE email_deliveries; ALTER TABLE notification_rules DROP COLUMN email');
+  }
+}
+
 export const database = new DataSource({
   type: 'postgres',
   host: process.env.POSTGRES_HOST ?? '127.0.0.1',
@@ -38,5 +61,5 @@ export const database = new DataSource({
   username: process.env.POSTGRES_USER ?? 'app',
   password: process.env.POSTGRES_PASSWORD,
   synchronize: false,
-  migrations: [InitialSchema1795380000000],
+  migrations: [InitialSchema1795380000000, EmailNotifications1796150000000],
 });

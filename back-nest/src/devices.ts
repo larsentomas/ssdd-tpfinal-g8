@@ -150,6 +150,10 @@ export class DevicesService {
         "UPDATE push_deliveries SET status='cancelled' WHERE status='pending' AND notification_id IN (SELECT id FROM notifications WHERE pet_id=$1)",
         [petId],
       );
+      await m.query(
+        "UPDATE email_deliveries SET status='cancelled' WHERE status IN ('pending','processing') AND notification_id IN (SELECT id FROM notifications WHERE pet_id=$1)",
+        [petId],
+      );
       await m.query('DELETE FROM rule_states WHERE pet_id=$1', [petId]);
       await m.query('UPDATE pets SET device_id=null,updated_at=now() WHERE id=$1', [petId]);
     });

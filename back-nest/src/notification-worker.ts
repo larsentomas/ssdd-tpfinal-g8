@@ -158,6 +158,16 @@ export class NotificationWorker implements OnApplicationBootstrap, OnModuleDestr
             [randomUUID(), pet.user_id, sub.id, id, until ?? new Date(), !!until],
           );
       }
+      if (rules.find((r) => r.type === type)?.email) {
+        const [settings] = await m.query('SELECT * FROM notification_settings WHERE user_id=$1', [
+          pet.user_id,
+        ]);
+        const until = quietUntil(settings);
+        await m.query(
+          'INSERT INTO email_deliveries(id,user_id,notification_id,next_attempt_at,deferred) VALUES($1,$2,$3,$4,$5)',
+          [randomUUID(), pet.user_id, id, until ?? new Date(), !!until],
+        );
+      }
     }
     await m.query('UPDATE rule_states SET state=$2 WHERE pet_id=$1', [
       pet.id,
