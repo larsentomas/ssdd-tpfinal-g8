@@ -260,7 +260,6 @@ test('Todos los archivos C++ esperados y artefactos Wokwi existen en esp/ y coll
     'include/ble_bridge.h',
     'include/config.example.h',
     'include/config.h',
-    'include/protocol_v1.h',
     'include/radio_interface.h',
     'include/radio_lora.h',
     'include/radio_sim.h',
@@ -268,7 +267,6 @@ test('Todos los archivos C++ esperados y artefactos Wokwi existen en esp/ y coll
     'src/main.cpp',
     'src/ble_codec.cpp',
     'src/ble_bridge.cpp',
-    'src/protocol_v1.cpp',
     'src/radio_lora.cpp',
     'src/radio_sim.cpp',
     'src/unit_state.cpp',
@@ -277,6 +275,16 @@ test('Todos los archivos C++ esperados y artefactos Wokwi existen en esp/ y coll
   for (const rel of requiredEspFiles) {
     const full = path.join(ESP_DIR, rel);
     assert.ok(fs.existsSync(full), `Falta archivo requerido: esp/${rel}`);
+  }
+
+  const requiredSharedFiles = [
+    'protocol_v1/library.json',
+    'protocol_v1/include/protocol_v1.h',
+    'protocol_v1/src/protocol_v1.cpp',
+  ];
+  for (const rel of requiredSharedFiles) {
+    const full = path.join(ROOT_DIR, 'shared', rel);
+    assert.ok(fs.existsSync(full), `Falta archivo compartido requerido: shared/${rel}`);
   }
 
   const requiredCollarFiles = [
@@ -288,14 +296,12 @@ test('Todos los archivos C++ esperados y artefactos Wokwi existen en esp/ y coll
     'include/collar_config.h',
     'include/collar_state.h',
     'include/gps_nmea.h',
-    'include/protocol_v1.h',
     'include/radio_interface.h',
     'include/radio_lora.h',
     'include/radio_sim.h',
     'src/main.cpp',
     'src/collar_state.cpp',
     'src/gps_nmea.cpp',
-    'src/protocol_v1.cpp',
     'src/radio_lora.cpp',
     'src/radio_sim.cpp',
   ];

@@ -1,6 +1,9 @@
 /**
  * @file protocol_v1.h
- * @brief Especificación binaria Interfaz 1 (Collar <-> Unidad, v1) compartida para Nano y PC.
+ * @brief Especificación binaria Interfaz 1 (Collar <-> Unidad, v1) compartida entre Collar y Unidad.
+ *
+ * Implementación en C++17 puro sin dependencias de Arduino para ser compilada y
+ * verificada en Arduino Nano (ATmega328P), ESP32 y pruebas unitarias nativas en PC.
  */
 #pragma once
 #ifndef OB_PROTOCOL_V1_H
@@ -101,24 +104,40 @@ struct ParsedFrame {
   AckData ack;
 };
 
+/**
+ * @brief Calcula CRC-16/CCITT-FALSE (polinomio 0x1021, init 0xFFFF, sin reflexión ni XOR final).
+ *        Vector oficial: CRC("123456789") == 0x29B1.
+ */
 uint16_t crc16_ccitt_false(const uint8_t* data, size_t len);
+
 uint16_t read_u16_be(const uint8_t* p);
 int32_t read_i32_be(const uint8_t* p);
 void write_u16_be(uint8_t* p, uint16_t v);
 void write_i32_be(uint8_t* p, int32_t v);
 
+/**
+ * @brief Valida y decodifica una trama siguiendo estrictamente los 7 pasos de la especificación.
+ *        Descarta inmediatamente al primer fallo.
+ */
 ValidationStatus validate_and_parse_frame(
     const uint8_t* buf,
     size_t received_len,
     uint16_t expected_dev_id,
     ParsedFrame& out);
 
+/**
+ * @brief Codifica una trama de telemetría (TYPE 0x01) en big-endian con CRC-16.
+ * @return Largo total de la trama en bytes, o 0 si el buffer es insuficiente o excede 64 bytes.
+ */
 size_t encode_telemetry_frame(
     uint16_t dev_id,
     const TelemetryData& data,
     uint8_t* out_buf,
     size_t max_len);
 
+/**
+ * @brief Codifica una trama de comando (TYPE 0x02) en big-endian con CRC-16.
+ */
 size_t encode_command_frame(
     uint16_t dev_id,
     uint8_t cmd_id,
@@ -132,6 +151,9 @@ size_t encode_set_interval_cmd(uint16_t dev_id, uint8_t cmd_id, uint16_t interva
 size_t encode_find_me_cmd(uint16_t dev_id, uint8_t cmd_id, uint8_t duration_s, uint8_t* out_buf, size_t max_len);
 size_t encode_request_telemetry_cmd(uint16_t dev_id, uint8_t cmd_id, uint8_t* out_buf, size_t max_len);
 
+/**
+ * @brief Codifica una trama de confirmación ACK (TYPE 0x03) de 12 bytes fijos.
+ */
 size_t encode_ack_frame(
     uint16_t dev_id,
     uint8_t cmd_id,

@@ -3,7 +3,7 @@
  * @brief Suite de pruebas unitarias C++17 para Interfaz 1 (LoRa), Perfil BLE v1 y UnitState.
  *
  * Compilar en PC con:
- *   g++ -std=c++17 -Iinclude -I../collar/include src/protocol_v1.cpp src/ble_codec.cpp src/radio_sim.cpp src/unit_state.cpp ../collar/src/collar_state.cpp ../collar/src/gps_nmea.cpp test/test_main.cpp -o test_runner
+ *   g++ -std=c++17 -Iinclude -I../collar/include -I../shared/protocol_v1/include ../shared/protocol_v1/src/protocol_v1.cpp src/ble_codec.cpp src/radio_sim.cpp src/unit_state.cpp ../collar/src/collar_state.cpp ../collar/src/gps_nmea.cpp test/test_main.cpp -o test_runner
  * o ejecutar con PlatformIO:
  *   pio test -e native
  */

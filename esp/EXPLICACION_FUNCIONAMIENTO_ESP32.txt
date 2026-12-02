@@ -289,7 +289,6 @@ Grupo 8 funcione sin falsas alarmas ni bloqueos:
   |   |-- config.h         : configuración activa (Grupo 8 = DEV_ID 0x0801).
   |   |-- ble_profile.h    : contrato oficial BLE v1 de la cátedra (UUIDs y
   |   |                      estructuras empaquetadas).
-  |   |-- protocol_v1.h    : constantes y tipos de la Interfaz 1 (LoRa).
   |   |-- radio_interface.h: interfaz abstracta `IRadio`.
   |   |-- radio_lora.h     : cabecera del driver físico SX1278.
   |   |-- radio_sim.h      : cabecera de `RadioSim` y `RadioSimByteStream`.
@@ -299,7 +298,6 @@ Grupo 8 funcione sin falsas alarmas ni bloqueos:
   |   |-- ble_bridge.h     : cabecera del servidor GATT BLE del ESP32.
   |
   |-- src/ (código fuente)
-  |   |-- protocol_v1.cpp  : CRC-16, validador estricto 7 pasos, parser TLVs.
   |   |-- radio_lora.cpp   : configuración exacta SX1278 (433.175 MHz, SF7, etc).
   |   |-- radio_sim.cpp    : re-sincronizador de bytes sobre puerto serie.
   |   |-- ble_codec.cpp    : codificación little-endian y conversiones de escala.
@@ -307,6 +305,10 @@ Grupo 8 funcione sin falsas alarmas ni bloqueos:
   |   |-- ble_bridge.cpp   : creación del servicio GATT BLE y callbacks.
   |   |-- main.cpp         : punto de entrada (`setup` y `loop`), watchdog,
   |                          indicadores LED/buzzer y consola de prueba Wokwi.
+  |
+  |-- ../shared/protocol_v1/ (librería compartida con `collar/`)
+  |   |-- include/protocol_v1.h : constantes y tipos de la Interfaz 1 (LoRa).
+  |   |-- src/protocol_v1.cpp   : CRC-16, validador estricto 7 pasos, parser TLVs.
   |
   |-- test/ (pruebas automatizadas)
       |-- test_main.cpp      : suite C++17 con los 8 vectores LoRa, 6 BLE,

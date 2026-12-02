@@ -1,0 +1,9 @@
+{
+  "name": "protocol_v1",
+  "version": "1.0.0",
+  "description": "Codec binario y validador estricto Interfaz 1 (Collar <-> Unidad, v1) compartido entre Collar (Arduino Nano) y Unidad (ESP32).",
+  "build": {
+    "includeDir": "include",
+    "srcDir": "src"
+  }
+}

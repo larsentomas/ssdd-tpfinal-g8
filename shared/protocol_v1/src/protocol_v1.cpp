@@ -1,6 +1,6 @@
 /**
  * @file protocol_v1.cpp
- * @brief Implementación del codec binario y validador estricto Interfaz 1 (v1).
+ * @brief Implementación compartida del codec binario y validador estricto Interfaz 1 (v1).
  */
 #include "protocol_v1.h"
 
@@ -62,6 +62,7 @@ ValidationStatus validate_and_parse_frame(
     return ValidationStatus::ERR_BAD_SYNC;
   }
 
+  // 1. SYNC == 0xAA 0x55
   if (buf[0] != PROTO_SYNC_0 || buf[1] != PROTO_SYNC_1) {
     return ValidationStatus::ERR_BAD_SYNC;
   }
@@ -70,10 +71,12 @@ ValidationStatus validate_and_parse_frame(
     return ValidationStatus::ERR_BAD_LEN;
   }
 
+  // 2. VER == 0x01
   if (buf[2] != PROTO_VER) {
     return ValidationStatus::ERR_BAD_VER;
   }
 
+  // 3. LEN == received_len y 12 <= LEN <= 64
   const uint8_t frame_len = buf[4];
   if (frame_len != received_len ||
       frame_len < PROTO_MIN_FRAME_LEN ||
@@ -81,12 +84,14 @@ ValidationStatus validate_and_parse_frame(
     return ValidationStatus::ERR_BAD_LEN;
   }
 
+  // 4. CRC-16/CCITT-FALSE sobre bytes [2 .. LEN-3]
   const uint16_t expected_crc = read_u16_be(&buf[frame_len - 2U]);
   const uint16_t computed_crc = crc16_ccitt_false(&buf[2], frame_len - 4U);
   if (expected_crc != computed_crc) {
     return ValidationStatus::ERR_BAD_CRC;
   }
 
+  // 5. TYPE conocido (0x01, 0x02 o 0x03)
   const uint8_t type = buf[3];
   if (type != FRAME_TYPE_TELEMETRY &&
       type != FRAME_TYPE_COMMAND &&
@@ -94,6 +99,7 @@ ValidationStatus validate_and_parse_frame(
     return ValidationStatus::ERR_UNKNOWN_TYPE;
   }
 
+  // 6. DEV_ID coincide con el vinculado / propio
   const uint16_t dev_id = read_u16_be(&buf[5]);
   if (dev_id != expected_dev_id) {
     return ValidationStatus::ERR_DEV_ID_MISMATCH;
@@ -103,6 +109,7 @@ ValidationStatus validate_and_parse_frame(
   out.len = frame_len;
   out.dev_id = dev_id;
 
+  // 7. Largo mínimo válido y TLVs / PLEN estrictamente dentro de LEN - 2
   const size_t tlv_limit = frame_len - 2U;
 
   if (type == FRAME_TYPE_TELEMETRY) {
@@ -149,6 +156,7 @@ ValidationStatus validate_and_parse_frame(
         t.sats = val[0];
         t.hdop_x100 = read_u16_be(&val[1]);
       }
+      // TLVs desconocidos (ej. 0xN0..0xNF de otros grupos) se saltan limpiamente por tlv_len.
       cursor += 2U + tlv_len;
     }
     return ValidationStatus::OK;
@@ -171,6 +179,7 @@ ValidationStatus validate_and_parse_frame(
     return ValidationStatus::OK;
   }
 
+  // FRAME_TYPE_ACK
   if (frame_len != PROTO_ACK_LEN || buf[9] > LORA_ACK_FAILED) {
     return ValidationStatus::ERR_MALFORMED_BODY;
   }

@@ -22,6 +22,7 @@ flowchart LR
 | [front-next](front-next/) | Autenticación, CRUD, collares, mapa y alertas |
 | [collar](collar/) | GPS, batería, radio y actuadores del Arduino Nano v3 |
 | [esp](esp/) | Radio y puente BLE en Wemos D1 R32, producto `ob.lora.unit` |
+| [shared/protocol_v1](shared/protocol_v1/) | Librería C++17 compartida entre collar y unidad (codec binario y validador Interfaz 1) |
 
 La cátedra provee la nube, los SDK, Ovenbird Smart y el simulador. Backend y frontend acceden a la plataforma exclusivamente mediante `@ovenbird/node` y `@ovenbird/react`. El secreto de integrador permanece en el backend.
 

@@ -198,7 +198,6 @@ firmware en `collar/` está optimizado especialmente:
   |-- include/
   |   |-- collar_config.example.h : plantilla pública (`DEV_ID=0x0801`, pines).
   |   |-- collar_config.h         : configuración activa del Collar.
-  |   |-- protocol_v1.h           : protocolo binario Interfaz 1 (CRC-16, TLVs).
   |   |-- radio_interface.h       : interfaz abstracta `IRadio`.
   |   |-- radio_lora.h            : cabecera driver SX1278.
   |   |-- radio_sim.h             : cabecera `RadioSim` (115200 8N1 + resync).
@@ -206,13 +205,16 @@ firmware en `collar/` está optimizado especialmente:
   |   |-- collar_state.h          : máquina de estados del Collar.
   |
   |-- src/
-      |-- protocol_v1.cpp         : codec big-endian y validador en 7 pasos.
-      |-- radio_lora.cpp          : configuración SX1278 (433.175 MHz, SF7, etc).
-      |-- radio_sim.cpp           : re-sincronizador serie byte a byte.
-      |-- gps_nmea.cpp            : tabla NMEA en `PROGMEM` + `TinyGPS++` / NEO-6M.
-      |-- collar_state.cpp        : comandos 0x01..0x03, idempotencia y 500 ms RX.
-      |-- main.cpp                : `setup()`, `loop()`, lectura `A0`, LED/buzzer
-                                    y consola de prueba Wokwi.
+  |   |-- radio_lora.cpp          : configuración SX1278 (433.175 MHz, SF7, etc).
+  |   |-- radio_sim.cpp           : re-sincronizador serie byte a byte.
+  |   |-- gps_nmea.cpp            : tabla NMEA en `PROGMEM` + `TinyGPS++` / NEO-6M.
+  |   |-- collar_state.cpp        : comandos 0x01..0x03, idempotencia y 500 ms RX.
+  |   |-- main.cpp                : `setup()`, `loop()`, lectura `A0`, LED/buzzer
+  |                                 y consola de prueba Wokwi.
+  |
+  |-- ../shared/protocol_v1/ (librería compartida con `esp/`)
+      |-- include/protocol_v1.h   : protocolo binario Interfaz 1 (CRC-16, TLVs).
+      |-- src/protocol_v1.cpp     : codec big-endian y validador en 7 pasos.
 
 
 --------------------------------------------------------------------------------
