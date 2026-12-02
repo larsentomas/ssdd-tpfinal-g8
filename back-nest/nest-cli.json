@@ -4,8 +4,12 @@
     "plugins": [
       {
         "name": "@nestjs/swagger",
-        "options": { "dtoFileNameSuffix": ["dtos.ts"], "classValidatorShim": true }
+        "options": {
+          "dtoFileNameSuffix": [".dto.ts"],
+          "classValidatorShim": true
+        }
       }
-    ]
+    ],
+    "deleteOutDir": true
   }
 }

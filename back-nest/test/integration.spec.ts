@@ -1,8 +1,11 @@
-import 'reflect-metadata';
-import { NestFactory } from '@nestjs/core';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
-import request from 'supertest';
+import { NestFactory } from '@nestjs/core';
+import 'reflect-metadata';
+import { TransactionExecutor } from '../src/database/transaction.executor';
+import { NotificationEventsRepository } from '../src/notifications/notification-events.repository';
+
 import { randomUUID } from 'crypto';
+import request from 'supertest';
 const integration = process.env.RUN_INTEGRATION === '1' ? describe : describe.skip;
 integration('backend with isolated PostgreSQL and mocked Ovenbird', () => {
   let app: INestApplication,
@@ -14,6 +17,7 @@ integration('backend with isolated PostgreSQL and mocked Ovenbird', () => {
     email: any,
     mailTransport: any;
   let token: string, other: string, petId: string;
+  let client = 0;
   const auth = () => ({ Authorization: `Bearer ${token}` });
   beforeAll(async () => {
     Object.assign(process.env, {
@@ -31,25 +35,28 @@ integration('backend with isolated PostgreSQL and mocked Ovenbird', () => {
       MAIL_PASSWORD: 'test-password',
       MAIL_FROM: 'alerts@example.test',
     });
-    const { database } = await import('../src/database');
+    const { database } = await import('../src/database/data-source');
     await database.initialize();
     await database.runMigrations();
     await database.destroy();
     const { AppModule } = await import('../src/app.module');
-    const { DatabaseService } = await import('../src/database.service');
-    const { OvenbirdGateway } = await import('../src/ovenbird');
-    const { NotificationWorker } = await import('../src/notification-worker');
-    const { PushWorker, PushTransport } = await import('../src/push');
-    const { EmailWorker, EmailTransport } = await import('../src/email');
-    const { ProblemFilter } = await import('../src/problem.filter');
+    const { DataSource } = await import('typeorm');
+    const { OvenbirdGateway } = await import('../src/ovenbird/ovenbird.gateway');
+    const { NotificationWorker } = await import('../src/notifications/notification.worker');
+    const { PushWorker } = await import('../src/notifications/push/push.worker');
+    const { PushTransport } = await import('../src/notifications/push/push.transport');
+    const { EmailWorker } = await import('../src/notifications/email/email.worker');
+    const { EmailTransport } = await import('../src/notifications/email/email.transport');
+    const { ProblemFilter } = await import('../src/common/problem.filter');
     app = await NestFactory.create(AppModule, { logger: false });
     app.setGlobalPrefix('api/v1', { exclude: ['health'] });
     app.useGlobalPipes(
       new ValidationPipe({ whitelist: true, forbidNonWhitelisted: false, transform: true }),
     );
     app.useGlobalFilters(new ProblemFilter());
+    app.getHttpAdapter().getInstance().set('trust proxy', true);
     await app.init();
-    db = app.get(DatabaseService);
+    db = app.get(DataSource);
     ob = app.get(OvenbirdGateway);
     worker = app.get(NotificationWorker);
     push = app.get(PushWorker);
@@ -64,12 +71,14 @@ integration('backend with isolated PostgreSQL and mocked Ovenbird', () => {
     if (app) await app.close();
   });
   beforeEach(async () => {
+    client++;
     await db.query('TRUNCATE users,processed_events,device_states CASCADE');
     ob.mockDevices.length = 0;
     const register = async (email: string) =>
       (
         await request(app.getHttpServer())
           .post('/api/v1/auth/register')
+          .set('X-Forwarded-For', `192.0.2.${client}`)
           .send({ email, password: 'password123', name: 'Tester', extra: 'ignored' })
           .expect(201)
       ).body.accessToken;
@@ -120,6 +129,7 @@ integration('backend with isolated PostgreSQL and mocked Ovenbird', () => {
       .expect(200);
     await request(app.getHttpServer())
       .post('/api/v1/auth/register')
+      .set('X-Forwarded-For', `192.0.2.${client}`)
       .send({ email: me.body.email, password: 'password123', name: 'Again' })
       .expect(409);
     const denied = await request(app.getHttpServer())
@@ -145,6 +155,139 @@ integration('backend with isolated PostgreSQL and mocked Ovenbird', () => {
       .get('/api/v1/capabilities')
       .expect(200, { apiVersion: '1', variants: ['notifications'] });
     await request(app.getHttpServer()).get('/api/v1/public/lost-pet/x').expect(404);
+  });
+  test('creating a pet rolls back when its default rules cannot be saved', async () => {
+    const { PetsRepository } = await import('../src/pets/pets.repository');
+    const failing = jest
+      .spyOn(app.get(PetsRepository), 'createDefaultRules')
+      .mockRejectedValueOnce(new Error('simulated persistence failure'));
+    try {
+      await request(app.getHttpServer())
+        .post('/api/v1/pets')
+        .set(auth())
+        .send({ name: 'Rollback', species: 'cat' })
+        .expect(500);
+      expect((await db.query('SELECT count(*)::int total FROM pets'))[0].total).toBe(1);
+      expect((await db.query('SELECT count(*)::int total FROM notification_rules'))[0].total).toBe(
+        3,
+      );
+    } finally {
+      failing.mockRestore();
+    }
+  });
+  test('migrations work on an empty isolated schema and are idempotent', async () => {
+    const { DataSource } = await import('typeorm');
+    expect(db.options.database).toBe('g8_backend_test');
+    expect(db.options.port).toBe(55438);
+    await db.query('CREATE SCHEMA migration_verification');
+    const fresh = new DataSource({
+      ...db.options,
+      schema: 'migration_verification',
+      extra: { options: '-c search_path=migration_verification' },
+    });
+    try {
+      await fresh.initialize();
+      expect((await fresh.runMigrations()).map((m) => m.name)).toEqual([
+        'InitialSchema1795380000000',
+        'EmailNotifications1796150000000',
+      ]);
+      expect(await fresh.runMigrations()).toEqual([]);
+      for (const metadata of fresh.entityMetadatas) {
+        const rows = await fresh.query(
+          'SELECT column_name FROM information_schema.columns WHERE table_schema=$1 AND table_name=$2',
+          ['migration_verification', metadata.tableName],
+        );
+        expect(rows.map((r: { column_name: string }) => r.column_name).sort()).toEqual(
+          metadata.columns.map((c) => c.databaseName).sort(),
+        );
+      }
+    } finally {
+      if (fresh.isInitialized) await fresh.destroy();
+      await db.query('DROP SCHEMA migration_verification CASCADE');
+    }
+  });
+  test('event, state, alert and outbox are rolled back together on failure', async () => {
+    await link();
+    await request(app.getHttpServer())
+      .patch(`/api/v1/pets/${petId}/notification-rules/low_battery`)
+      .set(auth())
+      .send({ email: true })
+      .expect(200);
+    const failing = jest
+      .spyOn(app.get(NotificationEventsRepository), 'enqueueEmail')
+      .mockRejectedValueOnce(new Error('simulated outbox failure'));
+    const event = {
+      id: 'rollback-event',
+      type: 'device.report',
+      data: {
+        deviceId: 'collar-8',
+        ts: new Date().toISOString(),
+        dps: { battery_pct: 5, collar_online: true },
+      },
+    };
+    try {
+      await expect(worker.process(event)).rejects.toThrow('simulated outbox failure');
+      for (const table of [
+        'processed_events',
+        'device_states',
+        'rule_states',
+        'notifications',
+        'email_deliveries',
+      ])
+        expect((await db.query(`SELECT count(*)::int total FROM ${table}`))[0].total).toBe(0);
+    } finally {
+      failing.mockRestore();
+    }
+    await worker.process(event);
+    expect((await db.query('SELECT count(*)::int total FROM email_deliveries'))[0].total).toBe(1);
+    await request(app.getHttpServer())
+      .delete(`/api/v1/pets/${petId}/device`)
+      .set(auth())
+      .expect(204);
+    expect((await db.query('SELECT status FROM email_deliveries'))[0].status).toBe('cancelled');
+  });
+  test('subscription upsert keeps ownership and SKIP LOCKED skips another transaction', async () => {
+    const subscription = {
+      endpoint: 'https://fcm.googleapis.com/integration',
+      keys: {
+        p256dh: Buffer.alloc(65, 1).toString('base64url'),
+        auth: Buffer.alloc(16, 2).toString('base64url'),
+      },
+    };
+    const created = await request(app.getHttpServer())
+      .post('/api/v1/push/subscriptions')
+      .set(auth())
+      .send(subscription)
+      .expect(201);
+    const updated = await request(app.getHttpServer())
+      .post('/api/v1/push/subscriptions')
+      .set(auth())
+      .send(subscription)
+      .expect(201);
+    expect(updated.body.id).toBe(created.body.id);
+    await request(app.getHttpServer())
+      .post('/api/v1/push/subscriptions')
+      .set('Authorization', `Bearer ${other}`)
+      .send(subscription)
+      .expect(409);
+    const { PushDeliveriesRepository } =
+      await import('../src/notifications/push/push-deliveries.repository');
+    const repository = app.get(PushDeliveriesRepository);
+    const first = db.createQueryRunner(),
+      second = db.createQueryRunner();
+    await first.connect();
+    await second.connect();
+    await first.startTransaction();
+    await second.startTransaction();
+    try {
+      expect(await repository.lockSubscription([created.body.id], first.manager)).toHaveLength(1);
+      expect(await repository.lockSubscription([created.body.id], second.manager)).toEqual([]);
+    } finally {
+      await first.rollbackTransaction();
+      await second.rollbackTransaction();
+      await first.release();
+      await second.release();
+    }
   });
   test('pairing, ownership, idempotent link, embed and delete', async () => {
     await request(app.getHttpServer()).post('/api/v1/embed-token').set(auth()).send({}).expect(409);
@@ -243,8 +386,12 @@ integration('backend with isolated PostgreSQL and mocked Ovenbird', () => {
       },
     };
     await worker.process(event);
-    const { NotificationWorker } = await import('../src/notification-worker');
-    const restarted = new NotificationWorker(db, ob);
+    const { NotificationWorker } = await import('../src/notifications/notification.worker');
+    const restarted = new NotificationWorker(
+      app.get(TransactionExecutor),
+      app.get(NotificationEventsRepository),
+      ob,
+    );
     await restarted.process(event);
     await restarted.process({ ...event, id: 'new-event' });
     expect((await db.query('SELECT count(*)::int total FROM notifications'))[0].total).toBe(1);

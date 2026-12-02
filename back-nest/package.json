@@ -7,13 +7,14 @@
     "start": "nest start",
     "start:dev": "nest start --watch",
     "start:prod": "node dist/main.js",
-    "migration:run": "npm run build && typeorm migration:run -d dist/database.js",
-    "migration:revert": "npm run build && typeorm migration:revert -d dist/database.js",
+    "migration:run": "npm run build && typeorm migration:run -d dist/database/data-source.js",
+    "migration:revert": "npm run build && typeorm migration:revert -d dist/database/data-source.js",
     "test": "jest --runInBand",
     "test:integration": "node scripts/test-integration.cjs",
     "push:keys": "web-push generate-vapid-keys",
     "format": "prettier --write src test scripts *.json *.cjs",
-    "format:check": "prettier --check src test scripts *.json *.cjs"
+    "format:check": "prettier --check src test scripts *.json *.cjs",
+    "test:contract": "npm run build && node scripts/check-contract.cjs"
   },
   "dependencies": {
     "@nestjs/common": "^10.4.22",
@@ -22,6 +23,7 @@
     "@nestjs/jwt": "^10.2.0",
     "@nestjs/platform-express": "^10.4.22",
     "@nestjs/swagger": "^7.4.2",
+    "@nestjs/typeorm": "^10.0.2",
     "@ovenbird/node": "file:ovenbird-node-1.0.0.tgz",
     "argon2": "^0.45.2",
     "class-transformer": "^0.5.1",
@@ -36,6 +38,7 @@
   },
   "devDependencies": {
     "@nestjs/cli": "^10.4.9",
+    "@nestjs/testing": "^10.4.22",
     "@types/jest": "^30.0.0",
     "@types/luxon": "^3.7.6",
     "@types/node": "^22.0.0",

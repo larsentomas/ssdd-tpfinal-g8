@@ -25,6 +25,21 @@ flowchart LR
 
 La cátedra provee la nube, los SDK, Ovenbird Smart y el simulador. Backend y frontend acceden a la plataforma exclusivamente mediante `@ovenbird/node` y `@ovenbird/react`. El secreto de integrador permanece en el backend.
 
+### Organización del backend
+
+El flujo es **Controller → Service → Repository propio → TypeORM → PostgreSQL**. Los controllers manejan HTTP y delegan; los servicios verifican permisos y reglas; los repositorios encapsulan persistencia y devuelven resultados tipados. Los mapeadores públicos evitan exponer entidades completas, propietarios o hashes.
+
+`back-nest/src/` contiene:
+
+- `auth/`, `pets/`, `devices/` y `notifications/`: DTOs, entidades, controller, módulo, servicio, repositorios y pruebas unitarias junto al código. `pets/` sirve como ejemplo del patrón.
+- `notifications/push/` y `notifications/email/`: workers, repositorios de entregas y transportes independientes. El motor de reglas puro permanece en `notification-engine.ts`.
+- `database/`: configuración compartida por NestJS y CLI, entidades registradas, migraciones y `TransactionExecutor`.
+- `ovenbird/`: gateway del SDK; `common/`: paginación, errores, validación de entorno y contrato OpenAPI; `health/`: salud de PostgreSQL.
+
+Los módulos de persistencia exportan repositorios con `TypeOrmModule.forFeature`; NestJS administra una única conexión de aplicación. Cada operación compuesta comparte un `EntityManager` mediante el ejecutor transaccional. Se conservan bloqueos de fila, `SKIP LOCKED` y el bloqueo asesor de emparejamiento. El SQL específico de PostgreSQL queda dentro de los repositorios, con parámetros; servicios y workers no escriben SQL.
+
+Las entidades mapean las tablas existentes: **`synchronize: false`**, sin cascadas ORM ni migraciones nuevas por esta reorganización. La CLI usa `dist/database/data-source.js`; los comandos `npm run migration:run` y `npm run migration:revert` mantienen su nombre. Los respaldos `*.dump` quedan fuera de Git.
+
 ## 2. Configuración y ejecución
 
 **Orden:** configurar → iniciar base y migrar → iniciar backend → iniciar frontend → preparar firmware o simulador → emparejar y probar.
@@ -253,13 +268,15 @@ Backend, desde la raíz:
 
 ```sh
 cd back-nest
+npm ci
+npm run test:contract
 npm test
 docker compose -p g8-backend-tests -f compose.test.yaml up -d --wait
 npm run test:integration
 docker compose -p g8-backend-tests -f compose.test.yaml down
 ```
 
-Usan `g8_backend_test` en `127.0.0.1:55438` con volumen temporal, nunca la base de `.env`. Cubren autenticación, CRUD, permisos, emparejamiento, tokens, incidentes, silencio y entregas con SDK/Push simulados.
+Usan `g8_backend_test` en `127.0.0.1:55438` con volumen temporal, nunca la base de `.env`. Cubren autenticación, CRUD, permisos, emparejamiento concurrente, tokens, incidentes, silencio y entregas con SDK, Push y correo simulados. También verifican migraciones desde un esquema vacío, rollback de operaciones compuestas, deduplicación y `SKIP LOCKED`. `test:contract` compila y compara OpenAPI con el contrato previo a la reorganización, sin conectarse a PostgreSQL. Los tests unitarios usan `Test.createTestingModule` y mocks de repositorios propios; integración y fixtures permanecen en `back-nest/test/`.
 
 Frontend, en otra terminal desde la raíz:
 

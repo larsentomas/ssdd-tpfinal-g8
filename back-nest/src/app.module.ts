@@ -1,24 +1,25 @@
 import { Module } from '@nestjs/common';
+
 import { ConfigModule } from '@nestjs/config';
-import { DatabaseModule } from './database.service';
-import { HealthController } from './health.controller';
-import { AuthModule } from './auth';
-import { PetsModule } from './pets';
-import { DevicesModule } from './devices';
-import { OvenbirdModule } from './ovenbird';
-import { NotificationsModule } from './notifications';
-import { validateEnvironment } from './environment';
+import { AuthModule } from './auth/auth.module';
+import { validateEnvironment } from './common/environment';
+import { DatabaseModule } from './database/database.module';
+import { DevicesModule } from './devices/devices.module';
+import { HealthModule } from './health/health.module';
+import { NotificationsModule } from './notifications/notifications.module';
+import { OvenbirdModule } from './ovenbird/ovenbird.module';
+import { PetsModule } from './pets/pets.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true, validate: validateEnvironment }),
     DatabaseModule,
+    HealthModule,
     AuthModule,
     PetsModule,
     OvenbirdModule,
     DevicesModule,
     NotificationsModule,
   ],
-  controllers: [HealthController],
 })
 export class AppModule {}
